@@ -18,6 +18,7 @@ type Harness = {
   pins: () => number
   moveTo: (distance: number) => void
   grow: (delta: number) => void
+  setHeight: (delta: number) => void
   frames: (count?: number) => void
   advance: (ms: number) => void
   pointerDown: (clientX: number) => void
@@ -141,6 +142,9 @@ function createHarness(): Harness {
       for (const callback of resizeCallbacks) {
         callback()
       }
+    },
+    setHeight: (delta: number) => {
+      scrollHeight += delta
     },
     frames: (count = 2) => {
       for (let i = 0; i < count; i++) {
@@ -419,6 +423,51 @@ it.each<{
       h.moveTo(30)
       h.grow(20)
       h.frames()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scrollbar press, drag up 32, sub-pixel +0.5 settle while held, pointerup, grow 20',
+    run: (h) => {
+      h.pointerDown(697)
+      h.moveTo(32)
+      h.moveTo(31.5)
+      h.pointerUp()
+      h.grow(20)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'bottom fold expand then collapse with scroll clamp into Jump band pins to end',
+    run: (h) => {
+      h.scroll().readerLeavesEnd()
+      h.grow(480)
+      h.setHeight(-480)
+      h.moveTo(32)
+      h.grow(0)
+    },
+    following: true,
+    pins: 1
+  },
+  {
+    name: 'bottom fold expand then collapse via ResizeObserver only (no scrollTop change) pins to end',
+    run: (h) => {
+      h.scroll().readerLeavesEnd()
+      h.moveTo(32)
+      h.grow(480)
+      h.grow(-480)
+    },
+    following: true,
+    pins: 1
+  },
+  {
+    name: 'detached inside Jump band (d = 30) plus 20px shrink stays detached',
+    run: (h) => {
+      h.wheel(-30)
+      h.moveTo(30)
+      h.grow(-20)
     },
     following: false,
     pins: 0

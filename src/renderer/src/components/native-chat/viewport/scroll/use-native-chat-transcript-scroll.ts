@@ -129,11 +129,8 @@ export function useNativeChatTranscriptScroll({
         return
       }
       const geometry = geometryOf(element)
-      const pendingApplicationGeometry = takePendingApplicationGeometry?.() ?? null
-      if (pendingApplicationGeometry) {
-        previousGeometryRef.current = pendingApplicationGeometry
-      }
-      const previous = previousGeometryRef.current
+      const previous = takePendingApplicationGeometry?.() ?? previousGeometryRef.current
+      previousGeometryRef.current = previous
       const programmatic = consumeProgrammaticScroll(event.nativeEvent, previous)
       setLastScrollProgrammatic(programmatic)
       observeForwardedMovement(geometry, programmatic)
@@ -244,17 +241,16 @@ export function useNativeChatTranscriptScroll({
         takePendingApplicationGeometry?.()
       }
     }
-    const revealed = (isVisible && !previousIsVisibleRef.current) || (isVisible && swapped)
-    isVisibleRef.current = isVisible
-    previousIsVisibleRef.current = isVisible
+    const revealed = isVisible && (!previousIsVisibleRef.current || swapped)
+    previousIsVisibleRef.current = isVisibleRef.current = isVisible
     observeVisibility(isVisible, revealed)
     if (!isVisible) {
       return
     }
     if (!followingRef.current) {
       if (revealed) {
-        if (detachedScrollTopRef.current !== null) {
-          const offset = detachedScrollTopRef.current
+        const offset = detachedScrollTopRef.current
+        if (offset !== null) {
           performApplicationScroll(() => restoreScrollOffset(offset))
         }
         followingRef.current = readerAtEnd(NATIVE_CHAT_FOLLOW_REARM_PX)
@@ -284,8 +280,12 @@ export function useNativeChatTranscriptScroll({
     scrollRef,
     contentRef,
     isVisibleRef,
+    previousGeometryRef,
     observeResize: readerReturn.observeResize,
     followingRef,
+    isReaderHolding,
+    isAlignPending,
+    onReturnToEnd,
     scrollToEndWhenMeasurable,
     syncScrollState
   })

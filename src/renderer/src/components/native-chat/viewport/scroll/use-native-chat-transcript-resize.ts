@@ -1,20 +1,28 @@
 import { useEffect, type RefObject } from 'react'
-import { geometryOf, type ScrollGeometry } from './native-chat-autoscroll'
+import { geometryOf, shrunkIntoEndBand, type ScrollGeometry } from './native-chat-autoscroll'
 
 export function useNativeChatTranscriptResize({
   scrollRef,
   contentRef,
   isVisibleRef,
+  previousGeometryRef,
   observeResize,
   followingRef,
+  isReaderHolding,
+  isAlignPending,
+  onReturnToEnd,
   scrollToEndWhenMeasurable,
   syncScrollState
 }: {
   scrollRef: RefObject<HTMLDivElement | null>
   contentRef: RefObject<HTMLDivElement | null>
   isVisibleRef: RefObject<boolean>
+  previousGeometryRef: RefObject<ScrollGeometry | null>
   observeResize: (geometry: ScrollGeometry) => void
   followingRef: RefObject<boolean>
+  isReaderHolding: () => boolean
+  isAlignPending: () => boolean
+  onReturnToEnd?: () => void
   scrollToEndWhenMeasurable: () => void
   syncScrollState: () => ScrollGeometry | null
 }) {
@@ -27,7 +35,17 @@ export function useNativeChatTranscriptResize({
       if (!isVisibleRef.current) {
         return
       }
-      observeResize(geometryOf(element))
+      const geometry = geometryOf(element)
+      if (
+        !followingRef.current &&
+        !isReaderHolding() &&
+        !isAlignPending() &&
+        shrunkIntoEndBand(previousGeometryRef.current, geometry)
+      ) {
+        followingRef.current = true
+        onReturnToEnd?.()
+      }
+      observeResize(geometry)
       // Growth, an opened row included, keeps a following reader at the end.
       if (followingRef.current) {
         scrollToEndWhenMeasurable()
@@ -51,7 +69,11 @@ export function useNativeChatTranscriptResize({
     scrollToEndWhenMeasurable,
     syncScrollState,
     isVisibleRef,
+    previousGeometryRef,
     observeResize,
-    followingRef
+    followingRef,
+    isReaderHolding,
+    isAlignPending,
+    onReturnToEnd
   ])
 }

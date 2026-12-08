@@ -115,6 +115,9 @@ it('re-arms follow-end only when returning into the end band without a hold, or 
       [100, 30, false, true],
       [100, 48, false, true],
       [100, 49, false, false],
+      [122, 28.5, false, true],
+      [32, 31.5, false, false],
+      [32, 31, false, false],
       [20, 30, false, false],
       [0, 10, false, false],
       [0, 40, false, false],
@@ -141,4 +144,48 @@ it('re-arms follow-end only when returning into the end band without a hold, or 
   expect(followsAfterHold(geometryAt(30), false)).toBe(false)
   expect(followsAfterHold(geometryAt(30), true)).toBe(true)
   expect(followsAfterHold(geometryAt(50), true)).toBe(false)
+})
+
+// Why: collapsing a bottom fold shrinks content from outside the Jump band back into it; re-arm
+// when unheld, but stay detached when already inside the band or while holding.
+it('re-arms follow-end when content shrinks from outside the Jump band into it', () => {
+  const expanded: ScrollGeometry = { scrollTop: 1040, scrollHeight: 2112, clientHeight: 592 }
+  const collapsedClamped: ScrollGeometry = {
+    scrollTop: 1008,
+    scrollHeight: 1632,
+    clientHeight: 592
+  }
+  expect(
+    nextFollowingEnd({
+      following: false,
+      programmatic: false,
+      geometry: collapsedClamped,
+      previous: expanded,
+      settling: false,
+      hasReaderInput: true,
+      readerHolding: false
+    })
+  ).toBe(true)
+  expect(
+    nextFollowingEnd({
+      following: false,
+      programmatic: false,
+      geometry: collapsedClamped,
+      previous: expanded,
+      settling: false,
+      hasReaderInput: true,
+      readerHolding: true
+    })
+  ).toBe(false)
+  expect(
+    nextFollowingEnd({
+      following: false,
+      programmatic: false,
+      geometry: { scrollTop: 2470, scrollHeight: 2980, clientHeight: 500 },
+      previous: geometryAt(30),
+      settling: false,
+      hasReaderInput: false,
+      readerHolding: false
+    })
+  ).toBe(false)
 })

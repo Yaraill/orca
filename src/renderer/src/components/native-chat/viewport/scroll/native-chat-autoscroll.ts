@@ -45,6 +45,23 @@ export function shouldShowJumpToLatest(
 /** The end, give or take rounding: a reader past it has left, and a hold re-arms only inside it. */
 export const NATIVE_CHAT_FOLLOW_REARM_PX = 4
 
+const DOWNWARD_SCROLL_EPSILON_PX = 1
+
+/** Content below a detached reader shrank from outside the Jump band back into it. */
+export function shrunkIntoEndBand(
+  previous: ScrollGeometry | null,
+  geometry: ScrollGeometry
+): boolean {
+  return (
+    previous !== null &&
+    previous.clientHeight > 0 &&
+    geometry.clientHeight > 0 &&
+    geometry.scrollHeight < previous.scrollHeight &&
+    !isNearBottom(previous, NATIVE_CHAT_BOTTOM_THRESHOLD_PX) &&
+    isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
+  )
+}
+
 export type FollowIntent = {
   following: boolean
   /** Whether the scroll event matches an offset the application registered. */
@@ -79,9 +96,12 @@ export function nextFollowingEnd(intent: FollowIntent): boolean {
   if (isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)) {
     return true
   }
-  const movedDown = previous !== null && geometry.scrollTop > previous.scrollTop
+  const movedDown =
+    previous !== null && geometry.scrollTop - previous.scrollTop > DOWNWARD_SCROLL_EPSILON_PX
   return (
-    movedDown && !intent.readerHolding && isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
+    (movedDown || shrunkIntoEndBand(previous, geometry)) &&
+    !intent.readerHolding &&
+    isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
   )
 }
 

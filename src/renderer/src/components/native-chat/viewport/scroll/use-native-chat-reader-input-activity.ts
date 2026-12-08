@@ -9,7 +9,7 @@ import {
 
 const READER_INPUT_WINDOW_MS = 250
 
-/** Tracks active pointer drags, recent keyboard/focus input, and scrollend re-arm on the scroller. */
+/** Tracks active pointer/touch drags, recent keyboard/focus input, and settled near-end re-arm on the scroller. */
 export function useNativeChatReaderInputActivity({
   scrollRef,
   isVisibleRef,
@@ -34,11 +34,13 @@ export function useNativeChatReaderInputActivity({
   clearReaderInput: () => void
 } {
   const pointerHeldRef = useRef(false)
+  const touchHeldRef = useRef(false)
   const recentInputAtRef = useRef(0)
   const lastScrollProgrammaticRef = useRef(false)
 
   const clearReaderInput = useCallback(() => {
     pointerHeldRef.current = false
+    touchHeldRef.current = false
     recentInputAtRef.current = 0
     lastScrollProgrammaticRef.current = false
   }, [])
@@ -48,7 +50,7 @@ export function useNativeChatReaderInputActivity({
   }, [])
 
   const hasReaderInput = useCallback((): boolean => {
-    if (pointerHeldRef.current) {
+    if (pointerHeldRef.current || touchHeldRef.current) {
       return true
     }
     return (
@@ -62,21 +64,7 @@ export function useNativeChatReaderInputActivity({
     if (!element) {
       return
     }
-    const onPointerDown = (): void => {
-      pointerHeldRef.current = true
-    }
-    const onPointerRelease = (): void => {
-      pointerHeldRef.current = false
-    }
-    const onKeyDown = (): void => {
-      recentInputAtRef.current = performance.now()
-    }
-    const onFocusIn = (event: FocusEvent): void => {
-      if (!pointerHeldRef.current && event.target !== element) {
-        recentInputAtRef.current = performance.now()
-      }
-    }
-    const onScrollEnd = (): void => {
+    const rearmIfSettledNearEnd = (): void => {
       if (
         !isVisibleRef.current ||
         !hasMeasurableViewport(element) ||
@@ -105,21 +93,68 @@ export function useNativeChatReaderInputActivity({
         onReturnToEnd?.()
       }
     }
+    const onPointerDown = (): void => {
+      pointerHeldRef.current = true
+    }
+    const onPointerRelease = (): void => {
+      const wasPointerHeld = pointerHeldRef.current
+      pointerHeldRef.current = false
+      if (wasPointerHeld && !followingRef.current) {
+        recentInputAtRef.current = performance.now()
+        rearmIfSettledNearEnd()
+      }
+    }
+    const onPointerCancel = (): void => {
+      if (pointerHeldRef.current) {
+        pointerHeldRef.current = false
+        recentInputAtRef.current = performance.now()
+      }
+    }
+    const onTouchStartOrMove = (): void => {
+      touchHeldRef.current = true
+      recentInputAtRef.current = performance.now()
+    }
+    const onTouchEnd = (): void => {
+      if (touchHeldRef.current) {
+        touchHeldRef.current = false
+        recentInputAtRef.current = performance.now()
+      }
+    }
+    const onWindowBlur = (): void => {
+      touchHeldRef.current = false
+      onPointerRelease()
+    }
+    const onKeyDown = (): void => {
+      recentInputAtRef.current = performance.now()
+    }
+    const onFocusIn = (event: FocusEvent): void => {
+      if (!pointerHeldRef.current && event.target !== element) {
+        recentInputAtRef.current = performance.now()
+      }
+    }
     element.addEventListener('pointerdown', onPointerDown, { passive: true })
+    element.addEventListener('touchstart', onTouchStartOrMove, { passive: true })
+    element.addEventListener('touchmove', onTouchStartOrMove, { passive: true })
     element.addEventListener('keydown', onKeyDown, { passive: true })
     element.addEventListener('focusin', onFocusIn, { passive: true })
-    element.addEventListener('scrollend', onScrollEnd, { passive: true })
+    element.addEventListener('scrollend', rearmIfSettledNearEnd, { passive: true })
     window.addEventListener('pointerup', onPointerRelease, { passive: true })
-    window.addEventListener('pointercancel', onPointerRelease, { passive: true })
-    window.addEventListener('blur', onPointerRelease, { passive: true })
+    window.addEventListener('pointercancel', onPointerCancel, { passive: true })
+    window.addEventListener('touchend', onTouchEnd, { passive: true })
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    window.addEventListener('blur', onWindowBlur, { passive: true })
     return () => {
       element.removeEventListener('pointerdown', onPointerDown)
+      element.removeEventListener('touchstart', onTouchStartOrMove)
+      element.removeEventListener('touchmove', onTouchStartOrMove)
       element.removeEventListener('keydown', onKeyDown)
       element.removeEventListener('focusin', onFocusIn)
-      element.removeEventListener('scrollend', onScrollEnd)
+      element.removeEventListener('scrollend', rearmIfSettledNearEnd)
       window.removeEventListener('pointerup', onPointerRelease)
-      window.removeEventListener('pointercancel', onPointerRelease)
-      window.removeEventListener('blur', onPointerRelease)
+      window.removeEventListener('pointercancel', onPointerCancel)
+      window.removeEventListener('touchend', onTouchEnd)
+      window.removeEventListener('touchcancel', onTouchEnd)
+      window.removeEventListener('blur', onWindowBlur)
     }
   }, [
     followingRef,

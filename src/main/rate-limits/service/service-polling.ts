@@ -269,16 +269,45 @@ export abstract class RateLimitServicePolling extends RateLimitServiceFetchQueue
     }
   }
 
+  protected refreshChangedCredentialProviders(): Promise<void> {
+    return this.credentialChangeWatcher.refreshChanged({
+      getLimits: (p) => this.state[p],
+      isStopped: () => this.publicationStopped,
+      isEligible: (p) =>
+        this.isProviderActiveForPolling(p) && (p !== 'claude' || this.isClaudeOAuthUsageEnabled()),
+      onChanged: async (provider) => {
+        this.activeFailureStreakByProvider[provider] = 0
+        this.lastActiveFailureRetryAtByProvider[provider] = Date.now()
+        if (
+          !this.isFetching &&
+          !this.isWithinRefetchLimit(this.fetchThrewAt) &&
+          !this.shouldSkipAutomatedFetch(provider, this.state[provider]) &&
+          this.getActiveWindowRefreshPlan(Date.now()).kind === 'full'
+        ) {
+          return
+        }
+        await (provider === 'claude'
+          ? this.fetchClaudeOnly({ force: true })
+          : provider === 'codex'
+            ? this.fetchCodexOnly({ force: true })
+            : this.fetchKimiOnly({ force: true }))
+      }
+    })
+  }
+
   protected async refreshIfWatched(
     options: { allowVisibleBootstrap?: boolean } = {}
   ): Promise<void> {
     const allowed =
       this.shouldBackgroundPoll() ||
       (options.allowVisibleBootstrap === true && this.canBootstrapVisibleWindow())
-    if (!allowed || this.publicationStopped) {
+    if (!allowed) {
       return
     }
-    await this.runActiveWindowRefreshPlan(this.getActiveWindowRefreshPlan(Date.now()))
+    await this.refreshChangedCredentialProviders()
+    if (!this.publicationStopped) {
+      await this.runActiveWindowRefreshPlan(this.getActiveWindowRefreshPlan(Date.now()))
+    }
   }
 
   invalidateDeepSeekCredentialState(): void {

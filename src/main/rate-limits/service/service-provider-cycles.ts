@@ -1,4 +1,5 @@
 import { RateLimitServiceFullCycleApplication } from './service-full-cycle-application'
+import { runKimiOnlyUsageCycle } from './service-kimi-usage-fetch'
 import { providerDisabledUsageSnapshot } from './disabled-usage-snapshot'
 import type { ProviderRateLimits } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 
@@ -27,6 +28,8 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
         this.state.codex?.status === 'fetching'
       ) {
         this.updateState({ ...this.state, codex: null })
+      } else if (this.state.codex?.status === 'error') {
+        this.trackActiveFailureStreak('codex', this.state.codex)
       }
       return
     }
@@ -42,11 +45,17 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
       codex: this.withFetchingStatus(previousState.codex, 'codex')
     })
 
+    const codexWatch = this.watchHostCredential(
+      'codex',
+      codexTarget.runtime,
+      codexHomePath,
+      codexSignal
+    )
     const missingWslCodexHome = codexHomePath
       ? null
       : this.getMissingWslCodexHomeResult(codexTarget)
-    const codex = await (
-      missingWslCodexHome
+    const [codex] = await Promise.all([
+      (missingWslCodexHome
         ? Promise.resolve(missingWslCodexHome)
         : import('../providers/codex/codex-fetcher').then(({ fetchCodexRateLimits }) =>
             codexSignal.aborted
@@ -58,14 +67,16 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
                   signal: codexSignal
                 })
           )
-    ).catch((err): ProviderRateLimits => ({
-      provider: 'codex',
-      session: null,
-      weekly: null,
-      updatedAt: Date.now(),
-      error: err instanceof Error ? err.message : 'Unknown error',
-      status: 'error'
-    }))
+      ).catch((err): ProviderRateLimits => ({
+        provider: 'codex',
+        session: null,
+        weekly: null,
+        updatedAt: Date.now(),
+        error: err instanceof Error ? err.message : 'Unknown error',
+        status: 'error'
+      })),
+      codexWatch
+    ])
 
     if (
       signal.aborted ||
@@ -94,7 +105,7 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
       codexProvenance === this.getCodexProvenance(codexTarget, latestCodexHome.homePath)
 
     if (shouldApplyCodex) {
-      this.trackActiveFailureStreak('codex', codex)
+      this.trackWatchedProviderSettlement('codex', codex)
       this.rememberUsageReadingAccount('codex', codexTarget, codexHomePath, codexProvenance)
     }
     this.updateState({
@@ -150,26 +161,35 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
       claude: this.withFetchingStatus(previousState.claude, 'claude')
     })
 
-    const claude = await import('../providers/claude/claude-active-usage-fetch')
-      .then(({ fetchActiveClaudeRateLimits }) =>
-        claudeSignal.aborted
-          ? providerDisabledUsageSnapshot('claude')
-          : fetchActiveClaudeRateLimits({
-              authPreparation: claudeAuthPreparation,
-              allowPtyFallback: this.shouldAllowClaudePtyFallback(claudeAuthPreparation),
-              allowUsagePanelSupplement: this.shouldAllowClaudeUsagePanelSupplement(),
-              networkProxySettings: this.networkProxySettingsResolver?.(),
-              signal: claudeSignal
-            })
-      )
-      .catch((err): ProviderRateLimits => ({
-        provider: 'claude',
-        session: null,
-        weekly: null,
-        updatedAt: Date.now(),
-        error: err instanceof Error ? err.message : 'Unknown error',
-        status: 'error'
-      }))
+    const claudeWatch = this.watchHostCredential(
+      'claude',
+      claudeTarget.runtime,
+      this.lastClaudeAuthSnapshot?.configDir,
+      claudeSignal
+    )
+    const [claude] = await Promise.all([
+      import('../providers/claude/claude-active-usage-fetch')
+        .then(({ fetchActiveClaudeRateLimits }) =>
+          claudeSignal.aborted
+            ? providerDisabledUsageSnapshot('claude')
+            : fetchActiveClaudeRateLimits({
+                authPreparation: claudeAuthPreparation,
+                allowPtyFallback: this.shouldAllowClaudePtyFallback(claudeAuthPreparation),
+                allowUsagePanelSupplement: this.shouldAllowClaudeUsagePanelSupplement(),
+                networkProxySettings: this.networkProxySettingsResolver?.(),
+                signal: claudeSignal
+              })
+        )
+        .catch((err): ProviderRateLimits => ({
+          provider: 'claude',
+          session: null,
+          weekly: null,
+          updatedAt: Date.now(),
+          error: err instanceof Error ? err.message : 'Unknown error',
+          status: 'error'
+        })),
+      claudeWatch
+    ])
 
     if (
       signal.aborted ||
@@ -192,9 +212,13 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
       this.isSameClaudeTarget(claudeTarget, this.claudeFetchTarget)
 
     if (shouldApplyClaude) {
-      this.trackActiveFailureStreak('claude', claude)
-      const home = claudeAuthPreparation?.configDir
-      this.rememberUsageReadingAccount('claude', claudeTarget, home, claudeProvenance)
+      this.trackWatchedProviderSettlement('claude', claude)
+      this.rememberUsageReadingAccount(
+        'claude',
+        claudeTarget,
+        claudeAuthPreparation?.configDir,
+        claudeProvenance
+      )
     }
     this.updateState({
       ...this.state,
@@ -259,6 +283,27 @@ export abstract class RateLimitServiceProviderCycles extends RateLimitServiceFul
       ...this.state,
       grok: this.applyStalePolicy(grok, previousState.grok)
     })
+  }
+
+  protected runFetchKimiOnlyCycle(
+    signal: AbortSignal,
+    options?: { allowDisabled?: boolean }
+  ): Promise<void> {
+    return runKimiOnlyUsageCycle(
+      {
+        isEnabled: () => this.isProviderUsageEnabled('kimi'),
+        providerSignal: () => this.providerUsageAbortSignal('kimi'),
+        getCurrent: () => this.state.kimi,
+        withFetchingStatus: (prev) => this.withFetchingStatus(prev, 'kimi'),
+        fetchKimi: (kimiSignal) => this.fetchKimiWithResolvedHome(kimiSignal),
+        applyStalePolicy: (fresh, prev) => this.applyStalePolicy(fresh, prev),
+        onBeforeFetch: (kimi) => this.updateState({ ...this.state, kimi }),
+        onSettled: (kimi) => this.trackWatchedProviderSettlement('kimi', kimi),
+        onApplied: (kimi) => this.updateState({ ...this.state, kimi })
+      },
+      signal,
+      options
+    )
   }
 
   protected runFetchAntigravityOnlyCycle(

@@ -1,7 +1,8 @@
 // Resolve ticks from virtual offsets because windowed rows may have no DOM; all offsets share scrollTop’s coordinate space.
 
-import { NATIVE_CHAT_FOLLOW_REARM_PX } from '../scroll/native-chat-autoscroll'
 import type { NativeChatRailItem } from './native-chat-message-rail-items'
+
+const RAIL_BOTTOM_SNAP_PX = 4
 
 type NativeChatRailTick = Pick<NativeChatRailItem, 'id' | 'slotIndex'>
 
@@ -49,8 +50,8 @@ export function findActiveNativeChatRailItem({
     return previousActiveId
   }
 
-  // Use the narrow follow band for newest-turn highlighting; near-end jumps must still light their own prompt.
-  const atBottom = scrollHeight - clientHeight - scrollTop <= NATIVE_CHAT_FOLLOW_REARM_PX
+  // Use a narrow end band for newest-turn highlighting; near-end jumps must still light their own prompt.
+  const atBottom = scrollHeight - clientHeight - scrollTop <= RAIL_BOTTOM_SNAP_PX
   if (atBottom) {
     const last = virtualItems.at(-1)
     return last === undefined ? previousActiveId : railTickOf(slots, ticks, last.index)

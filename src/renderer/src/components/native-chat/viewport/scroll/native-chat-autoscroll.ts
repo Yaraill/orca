@@ -42,9 +42,6 @@ export function shouldShowJumpToLatest(
   return distanceFromBottom(geometry) > threshold
 }
 
-/** Allow bottom rounding noise without following a reader who moved up a line. */
-export const NATIVE_CHAT_FOLLOW_REARM_PX = 4
-
 export type FollowIntent = {
   following: boolean
   /** Whether the scroll event matches an offset the application registered. */
@@ -56,9 +53,13 @@ export type FollowIntent = {
   previousDistanceFromEnd: number
   /** A pending jump can shrink/clamp onto the end as rows measure; that does not mean the reader arrived. */
   settling: boolean
+  /** Whether pointer, key, or focus reader input is active for an unmarked upward scroll. */
+  hasReaderInput: boolean
+  /** True once a reader scroll has settled (e.g. scrollend) so near-end offsets re-arm follow. */
+  settled?: boolean
 }
 
-/** Upward non-programmatic scrolls with unchanged extent detach; detached views rearm while closing on the tail. */
+/** Upward non-programmatic scrolls with reader input and unchanged extent detach; detached views re-arm within the Jump threshold. */
 export function nextFollowingEnd(intent: FollowIntent): boolean {
   if (intent.programmatic || intent.settling) {
     return intent.following
@@ -66,20 +67,21 @@ export function nextFollowingEnd(intent: FollowIntent): boolean {
   if (intent.following) {
     const { previous, geometry } = intent
     if (
+      intent.hasReaderInput &&
       previous &&
       previous.scrollHeight === geometry.scrollHeight &&
       previous.clientHeight === geometry.clientHeight &&
       geometry.scrollTop < previous.scrollTop &&
-      !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
+      !isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
     ) {
       return false
     }
     return true
   }
-  if (distanceFromBottom(intent.geometry) > intent.previousDistanceFromEnd) {
+  if (!intent.settled && distanceFromBottom(intent.geometry) > intent.previousDistanceFromEnd) {
     return false
   }
-  return isNearBottom(intent.geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
+  return isNearBottom(intent.geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
 }
 
 /** A reader input that can move the transcript, reduced to what decides following. */
@@ -117,7 +119,7 @@ export function readerGestureDirection(gesture: ReaderGesture): -1 | 0 | 1 {
 /** Gestures that cannot leave the tail must not strand a following view without a scroll event. */
 export function readerGestureLeavesEnd(gesture: ReaderGesture, geometry: ScrollGeometry): boolean {
   const contentAbove = geometry.scrollTop > 0
-  const awayFromEnd = !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
+  const awayFromEnd = !isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
   switch (gesture.kind) {
     case 'wheel':
       return readerGestureDirection(gesture) < 0 && contentAbove

@@ -3,7 +3,7 @@ import { createProgrammaticScrollMarks } from '@/lib/list-interaction/virtualize
 import {
   geometryOf,
   isNearBottom,
-  NATIVE_CHAT_FOLLOW_REARM_PX,
+  NATIVE_CHAT_BOTTOM_THRESHOLD_PX,
   type ScrollGeometry
 } from '../native-chat/viewport/scroll/native-chat-autoscroll'
 import { useNativeChatReaderScrollInput } from '../native-chat/viewport/scroll/native-chat-reader-scroll-input'
@@ -89,7 +89,7 @@ export function useBotTranscriptFollow({
             previous !== null &&
             geometry.clientHeight > previous.clientHeight &&
             geometry.scrollTop < previous.scrollTop &&
-            isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX))
+            isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX))
         )
       },
       [marks, preserveReaderOnViewportResize]

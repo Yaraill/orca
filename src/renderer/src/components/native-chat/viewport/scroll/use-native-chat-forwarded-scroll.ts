@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import {
   hasMeasurableViewport,
   isNearBottom,
-  NATIVE_CHAT_FOLLOW_REARM_PX,
+  NATIVE_CHAT_BOTTOM_THRESHOLD_PX,
   readerGestureDirection,
   type ReaderGesture,
   type ScrollGeometry
@@ -94,7 +94,7 @@ export function useNativeChatForwardedScroll({
       }
       if (
         geometry.scrollTop < previous.scrollTop &&
-        !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
+        !isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
       ) {
         forwardedMovementRef.current = true
         expireForwardedScroll()
@@ -138,7 +138,7 @@ export function useNativeChatForwardedScroll({
             scrollHeight: element.scrollHeight,
             clientHeight: element.clientHeight
           },
-          NATIVE_CHAT_FOLLOW_REARM_PX
+          NATIVE_CHAT_BOTTOM_THRESHOLD_PX
         )
       ) {
         clearForwardedScroll()

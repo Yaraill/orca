@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useRef, type RefObject } from 'react'
+import {
+  distanceFromBottom,
+  geometryOf,
+  hasMeasurableViewport,
+  nextFollowingEnd,
+  type ScrollGeometry
+} from './native-chat-autoscroll'
+
+const READER_INPUT_WINDOW_MS = 250
+
+/** Tracks active pointer drags, recent keyboard/focus input, and scrollend re-arm on the scroller. */
+export function useNativeChatReaderInputActivity({
+  scrollRef,
+  isVisibleRef,
+  followingRef,
+  previousGeometryRef,
+  previousDistanceFromEndRef,
+  isAlignPending,
+  syncScrollState,
+  onReturnToEnd
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>
+  isVisibleRef: RefObject<boolean>
+  followingRef: RefObject<boolean>
+  previousGeometryRef: RefObject<ScrollGeometry | null>
+  previousDistanceFromEndRef: RefObject<number>
+  isAlignPending: () => boolean
+  syncScrollState: () => ScrollGeometry | null
+  onReturnToEnd?: () => void
+}): {
+  hasReaderInput: () => boolean
+  setLastScrollProgrammatic: (programmatic: boolean) => void
+  clearReaderInput: () => void
+} {
+  const pointerHeldRef = useRef(false)
+  const recentInputAtRef = useRef(0)
+  const lastScrollProgrammaticRef = useRef(false)
+
+  const clearReaderInput = useCallback(() => {
+    pointerHeldRef.current = false
+    recentInputAtRef.current = 0
+    lastScrollProgrammaticRef.current = false
+  }, [])
+
+  const setLastScrollProgrammatic = useCallback((programmatic: boolean) => {
+    lastScrollProgrammaticRef.current = programmatic
+  }, [])
+
+  const hasReaderInput = useCallback((): boolean => {
+    if (pointerHeldRef.current) {
+      return true
+    }
+    return (
+      recentInputAtRef.current > 0 &&
+      performance.now() - recentInputAtRef.current <= READER_INPUT_WINDOW_MS
+    )
+  }, [])
+
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element) {
+      return
+    }
+    const onPointerDown = (): void => {
+      pointerHeldRef.current = true
+    }
+    const onPointerRelease = (): void => {
+      pointerHeldRef.current = false
+    }
+    const onKeyDown = (): void => {
+      recentInputAtRef.current = performance.now()
+    }
+    const onFocusIn = (event: FocusEvent): void => {
+      if (!pointerHeldRef.current && event.target !== element) {
+        recentInputAtRef.current = performance.now()
+      }
+    }
+    const onScrollEnd = (): void => {
+      if (
+        !isVisibleRef.current ||
+        !hasMeasurableViewport(element) ||
+        followingRef.current ||
+        lastScrollProgrammaticRef.current ||
+        isAlignPending()
+      ) {
+        return
+      }
+      const geometry = geometryOf(element)
+      if (
+        nextFollowingEnd({
+          following: false,
+          programmatic: false,
+          geometry,
+          previous: previousGeometryRef.current,
+          previousDistanceFromEnd: previousDistanceFromEndRef.current,
+          settling: false,
+          hasReaderInput: hasReaderInput(),
+          settled: true
+        })
+      ) {
+        followingRef.current = true
+        previousDistanceFromEndRef.current = distanceFromBottom(geometry)
+        syncScrollState()
+        onReturnToEnd?.()
+      }
+    }
+    element.addEventListener('pointerdown', onPointerDown, { passive: true })
+    element.addEventListener('keydown', onKeyDown, { passive: true })
+    element.addEventListener('focusin', onFocusIn, { passive: true })
+    element.addEventListener('scrollend', onScrollEnd, { passive: true })
+    window.addEventListener('pointerup', onPointerRelease, { passive: true })
+    window.addEventListener('pointercancel', onPointerRelease, { passive: true })
+    window.addEventListener('blur', onPointerRelease, { passive: true })
+    return () => {
+      element.removeEventListener('pointerdown', onPointerDown)
+      element.removeEventListener('keydown', onKeyDown)
+      element.removeEventListener('focusin', onFocusIn)
+      element.removeEventListener('scrollend', onScrollEnd)
+      window.removeEventListener('pointerup', onPointerRelease)
+      window.removeEventListener('pointercancel', onPointerRelease)
+      window.removeEventListener('blur', onPointerRelease)
+    }
+  }, [
+    followingRef,
+    hasReaderInput,
+    isAlignPending,
+    isVisibleRef,
+    onReturnToEnd,
+    previousDistanceFromEndRef,
+    previousGeometryRef,
+    scrollRef,
+    syncScrollState
+  ])
+
+  return { hasReaderInput, setLastScrollProgrammatic, clearReaderInput }
+}

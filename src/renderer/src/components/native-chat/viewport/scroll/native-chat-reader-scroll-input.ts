@@ -12,6 +12,26 @@ import {
   nativeChatFindScrollDelta
 } from '../find/native-chat-find-visibility'
 
+// Wide enough for an overlay scrollbar, which takes no layout space on macOS.
+const SCROLLBAR_HIT_PX = 16
+
+/** The scroll node's own gutters and padding also target it; only a press at its trailing scrollbar edge counts. */
+export function isTrailingScrollbarPress(
+  target: EventTarget | null,
+  scroller: HTMLElement,
+  clientX: number
+): boolean {
+  if (target !== scroller) {
+    return false
+  }
+  const rect = scroller.getBoundingClientRect()
+  const hitWidth = Math.max(SCROLLBAR_HIT_PX, scroller.offsetWidth - scroller.clientWidth)
+  const isRtl =
+    typeof getComputedStyle === 'function' && getComputedStyle(scroller).direction === 'rtl'
+  const distanceFromTrailingEdge = isRtl ? clientX - rect.left : rect.right - clientX
+  return distanceFromTrailingEdge <= hitWidth
+}
+
 const READER_SCROLL_KEYS = new Set([
   'ArrowUp',
   'ArrowDown',
@@ -132,9 +152,9 @@ export function nativeChatReaderScrollInputHandlers({
         report({ kind: 'key', key: event.key, shift: event.shiftKey }, event)
       }
     },
-    // The scrollbar belongs to the scroller itself; a press on its content does not scroll.
+    // Only a press at the scroller's trailing scrollbar edge is a scrollbar press; gutters and content do not scroll.
     onPointerDown: (event) => {
-      if (event.target === event.currentTarget) {
+      if (isTrailingScrollbarPress(event.target, event.currentTarget, event.clientX)) {
         report({ kind: 'scrollbar-press' }, event)
         return
       }

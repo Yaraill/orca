@@ -322,7 +322,7 @@ export function AppWorkspaceShell(props: {
                       <ActivePage layout={layout} />
                     </RecoverableRenderErrorBoundary>
                   </Suspense>
-                  <SharedBotPendingPage />
+                  {layout.creationLayoutActive ? null : <SharedBotPendingPage />}
                 </div>
               </div>
             </div>

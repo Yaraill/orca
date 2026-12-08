@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import {
-  distanceFromBottom,
+  followsAfterHold,
   geometryOf,
   hasMeasurableViewport,
-  nextFollowingEnd,
   type ScrollGeometry
 } from './native-chat-autoscroll'
 
 const READER_INPUT_WINDOW_MS = 250
 
-/** Tracks active pointer/touch drags, recent keyboard/focus input, and settled near-end re-arm on the scroller. */
+/** Tracks active pointer/touch holds, recent keyboard/focus/forwarded input, and release re-arming. */
 export function useNativeChatReaderInputActivity({
   scrollRef,
   isVisibleRef,
   followingRef,
-  previousGeometryRef,
-  previousDistanceFromEndRef,
   isAlignPending,
   syncScrollState,
   onReturnToEnd
@@ -23,31 +20,47 @@ export function useNativeChatReaderInputActivity({
   scrollRef: RefObject<HTMLDivElement | null>
   isVisibleRef: RefObject<boolean>
   followingRef: RefObject<boolean>
-  previousGeometryRef: RefObject<ScrollGeometry | null>
-  previousDistanceFromEndRef: RefObject<number>
   isAlignPending: () => boolean
   syncScrollState: () => ScrollGeometry | null
   onReturnToEnd?: () => void
 }): {
   hasReaderInput: () => boolean
+  isReaderHolding: () => boolean
+  noteReaderInput: () => void
+  setClosingOnEnd: (closing: boolean) => void
   setLastScrollProgrammatic: (programmatic: boolean) => void
   clearReaderInput: () => void
 } {
   const pointerHeldRef = useRef(false)
   const touchHeldRef = useRef(false)
+  const closingOnEndRef = useRef(false)
   const recentInputAtRef = useRef(0)
   const lastScrollProgrammaticRef = useRef(false)
 
   const clearReaderInput = useCallback(() => {
     pointerHeldRef.current = false
     touchHeldRef.current = false
+    closingOnEndRef.current = false
     recentInputAtRef.current = 0
     lastScrollProgrammaticRef.current = false
+  }, [])
+
+  const noteReaderInput = useCallback(() => {
+    recentInputAtRef.current = performance.now()
+  }, [])
+
+  const setClosingOnEnd = useCallback((closing: boolean) => {
+    closingOnEndRef.current = closing
   }, [])
 
   const setLastScrollProgrammatic = useCallback((programmatic: boolean) => {
     lastScrollProgrammaticRef.current = programmatic
   }, [])
+
+  const isReaderHolding = useCallback(
+    (): boolean => pointerHeldRef.current || touchHeldRef.current,
+    []
+  )
 
   const hasReaderInput = useCallback((): boolean => {
     if (pointerHeldRef.current || touchHeldRef.current) {
@@ -64,65 +77,59 @@ export function useNativeChatReaderInputActivity({
     if (!element) {
       return
     }
-    const rearmIfSettledNearEnd = (): void => {
+    const beginHold = (held: RefObject<boolean>): void => {
+      if (!pointerHeldRef.current && !touchHeldRef.current) {
+        closingOnEndRef.current = false
+      }
+      held.current = true
+    }
+    // The gesture's end decides whether following resumes.
+    const endHold = (held: RefObject<boolean>, stamp: boolean): void => {
+      if (!held.current) {
+        return
+      }
+      held.current = false
+      if (stamp) {
+        recentInputAtRef.current = performance.now()
+      }
+      if (pointerHeldRef.current || touchHeldRef.current) {
+        return
+      }
+      const closingOnEnd = closingOnEndRef.current
+      closingOnEndRef.current = false
       if (
         !isVisibleRef.current ||
         !hasMeasurableViewport(element) ||
         followingRef.current ||
         lastScrollProgrammaticRef.current ||
-        isAlignPending()
+        isAlignPending() ||
+        !followsAfterHold(geometryOf(element), closingOnEnd)
       ) {
         return
       }
-      const geometry = geometryOf(element)
-      if (
-        nextFollowingEnd({
-          following: false,
-          programmatic: false,
-          geometry,
-          previous: previousGeometryRef.current,
-          previousDistanceFromEnd: previousDistanceFromEndRef.current,
-          settling: false,
-          hasReaderInput: hasReaderInput(),
-          settled: true
-        })
-      ) {
-        followingRef.current = true
-        previousDistanceFromEndRef.current = distanceFromBottom(geometry)
-        syncScrollState()
-        onReturnToEnd?.()
-      }
+      followingRef.current = true
+      syncScrollState()
+      onReturnToEnd?.()
     }
     const onPointerDown = (): void => {
-      pointerHeldRef.current = true
+      beginHold(pointerHeldRef)
     }
-    const onPointerRelease = (): void => {
-      const wasPointerHeld = pointerHeldRef.current
-      pointerHeldRef.current = false
-      if (wasPointerHeld && !followingRef.current) {
-        recentInputAtRef.current = performance.now()
-        rearmIfSettledNearEnd()
-      }
+    const onPointerUp = (): void => {
+      endHold(pointerHeldRef, false)
     }
     const onPointerCancel = (): void => {
-      if (pointerHeldRef.current) {
-        pointerHeldRef.current = false
-        recentInputAtRef.current = performance.now()
-      }
+      endHold(pointerHeldRef, true)
     }
     const onTouchStartOrMove = (): void => {
-      touchHeldRef.current = true
+      beginHold(touchHeldRef)
       recentInputAtRef.current = performance.now()
     }
     const onTouchEnd = (): void => {
-      if (touchHeldRef.current) {
-        touchHeldRef.current = false
-        recentInputAtRef.current = performance.now()
-      }
+      endHold(touchHeldRef, true)
     }
     const onWindowBlur = (): void => {
-      touchHeldRef.current = false
-      onPointerRelease()
+      endHold(pointerHeldRef, false)
+      endHold(touchHeldRef, false)
     }
     const onKeyDown = (): void => {
       recentInputAtRef.current = performance.now()
@@ -137,8 +144,7 @@ export function useNativeChatReaderInputActivity({
     element.addEventListener('touchmove', onTouchStartOrMove, { passive: true })
     element.addEventListener('keydown', onKeyDown, { passive: true })
     element.addEventListener('focusin', onFocusIn, { passive: true })
-    element.addEventListener('scrollend', rearmIfSettledNearEnd, { passive: true })
-    window.addEventListener('pointerup', onPointerRelease, { passive: true })
+    window.addEventListener('pointerup', onPointerUp, { passive: true })
     window.addEventListener('pointercancel', onPointerCancel, { passive: true })
     window.addEventListener('touchend', onTouchEnd, { passive: true })
     window.addEventListener('touchcancel', onTouchEnd, { passive: true })
@@ -149,24 +155,20 @@ export function useNativeChatReaderInputActivity({
       element.removeEventListener('touchmove', onTouchStartOrMove)
       element.removeEventListener('keydown', onKeyDown)
       element.removeEventListener('focusin', onFocusIn)
-      element.removeEventListener('scrollend', rearmIfSettledNearEnd)
-      window.removeEventListener('pointerup', onPointerRelease)
+      window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerCancel)
       window.removeEventListener('touchend', onTouchEnd)
       window.removeEventListener('touchcancel', onTouchEnd)
       window.removeEventListener('blur', onWindowBlur)
     }
-  }, [
-    followingRef,
-    hasReaderInput,
-    isAlignPending,
-    isVisibleRef,
-    onReturnToEnd,
-    previousDistanceFromEndRef,
-    previousGeometryRef,
-    scrollRef,
-    syncScrollState
-  ])
+  }, [followingRef, isAlignPending, isVisibleRef, onReturnToEnd, scrollRef, syncScrollState])
 
-  return { hasReaderInput, setLastScrollProgrammatic, clearReaderInput }
+  return {
+    hasReaderInput,
+    isReaderHolding,
+    noteReaderInput,
+    setClosingOnEnd,
+    setLastScrollProgrammatic,
+    clearReaderInput
+  }
 }

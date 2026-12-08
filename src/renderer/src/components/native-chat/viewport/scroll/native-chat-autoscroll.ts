@@ -42,6 +42,9 @@ export function shouldShowJumpToLatest(
   return distanceFromBottom(geometry) > threshold
 }
 
+/** The end, give or take rounding: a reader past it has left, and a hold re-arms only inside it. */
+export const NATIVE_CHAT_FOLLOW_REARM_PX = 4
+
 export type FollowIntent = {
   following: boolean
   /** Whether the scroll event matches an offset the application registered. */
@@ -49,39 +52,45 @@ export type FollowIntent = {
   geometry: ScrollGeometry
   /** Scroll geometry before this scroll event, when known. */
   previous: ScrollGeometry | null
-  /** Distance from the end at the previous scroll event. */
-  previousDistanceFromEnd: number
   /** A pending jump can shrink/clamp onto the end as rows measure; that does not mean the reader arrived. */
   settling: boolean
   /** Whether pointer, key, or focus reader input is active for an unmarked upward scroll. */
   hasReaderInput: boolean
-  /** True once a reader scroll has settled (e.g. scrollend) so near-end offsets re-arm follow. */
-  settled?: boolean
+  /** A pointer or touch is down on the transcript; its release decides re-arming. */
+  readerHolding: boolean
 }
 
-/** Upward non-programmatic scrolls with reader input and unchanged extent detach; detached views re-arm within the Jump threshold. */
+/** The reader leaves by moving up past the end band, and returns by moving toward the end into the Jump band. */
 export function nextFollowingEnd(intent: FollowIntent): boolean {
   if (intent.programmatic || intent.settling) {
     return intent.following
   }
+  const { previous, geometry } = intent
   if (intent.following) {
-    const { previous, geometry } = intent
-    if (
+    return !(
       intent.hasReaderInput &&
-      previous &&
+      previous !== null &&
       previous.scrollHeight === geometry.scrollHeight &&
       previous.clientHeight === geometry.clientHeight &&
       geometry.scrollTop < previous.scrollTop &&
-      !isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
-    ) {
-      return false
-    }
+      !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
+    )
+  }
+  if (isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)) {
     return true
   }
-  if (!intent.settled && distanceFromBottom(intent.geometry) > intent.previousDistanceFromEnd) {
-    return false
-  }
-  return isNearBottom(intent.geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
+  const movedDown = previous !== null && geometry.scrollTop > previous.scrollTop
+  return (
+    movedDown && !intent.readerHolding && isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
+  )
+}
+
+/** A released hold follows at the end, or where its last scroll was closing on it. */
+export function followsAfterHold(geometry: ScrollGeometry, closingOnEnd: boolean): boolean {
+  return isNearBottom(
+    geometry,
+    closingOnEnd ? NATIVE_CHAT_BOTTOM_THRESHOLD_PX : NATIVE_CHAT_FOLLOW_REARM_PX
+  )
 }
 
 /** A reader input that can move the transcript, reduced to what decides following. */

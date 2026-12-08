@@ -1,34 +1,102 @@
 // @vitest-environment happy-dom
 import { act, renderHook } from '@testing-library/react'
-import type { UIEvent } from 'react'
-import { expect, it, vi } from 'vitest'
+import type { KeyboardEvent, PointerEvent, TouchEvent, UIEvent, WheelEvent } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createProgrammaticScrollMarks } from '../../../../lib/list-interaction/virtualized-scrolling/programmatic-scroll-marks'
+import { nativeChatReaderScrollInputHandlers } from './native-chat-reader-scroll-input'
 import { useNativeChatTranscriptScroll } from './use-native-chat-transcript-scroll'
 
-function createScroller(initialScrollTop = 2500): HTMLDivElement {
-  const element = document.createElement('div')
-  Object.defineProperties(element, {
-    clientHeight: { value: 500, configurable: true },
-    scrollHeight: { value: 3000, configurable: true },
-    scrollTop: { value: initialScrollTop, writable: true, configurable: true }
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+type Harness = {
+  scroller: HTMLDivElement
+  scroll: () => ReturnType<typeof useNativeChatTranscriptScroll>
+  handlers: ReturnType<typeof nativeChatReaderScrollInputHandlers>
+  pins: () => number
+  moveTo: (distance: number) => void
+  grow: (delta: number) => void
+  frames: (count?: number) => void
+  advance: (ms: number) => void
+  pointerDown: (clientX: number) => void
+  pointerUp: () => void
+  touchDragStart: () => void
+  touchEnd: () => void
+  wheel: (deltaY: number) => void
+  keyDown: (key: string) => void
+  scrollEnd: () => void
+  cleanup: () => void
+}
+
+function createHarness(): Harness {
+  let now = 1000
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+  let nextFrameId = 0
+  const rafCallbacks = new Map<number, FrameRequestCallback>()
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => {
+    const id = ++nextFrameId
+    rafCallbacks.set(id, fn)
+    return id
   })
-  return element
-}
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    rafCallbacks.delete(id)
+  })
 
-function fakeScrollEvent(): UIEvent<HTMLDivElement> {
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal UIEvent wrapper for scroll handler tests.
-  return { nativeEvent: new Event('scroll') } as unknown as UIEvent<HTMLDivElement>
-}
+  const resizeCallbacks: (() => void)[] = []
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resizeCallbacks.push(callback)
+      }
+      observe() {}
+      disconnect() {}
+    }
+  )
 
-// Why: on touchscreens, the browser fires pointercancel when it takes over a touch pan for native
-// scrolling; clearing reader input there would make the next scroll frame snap back to the end.
-it('keeps upward touch scroll from snapping back after pointercancel and detaches past the threshold', () => {
-  const scroller = createScroller(2500)
+  const scroller = document.createElement('div')
   const content = document.createElement('div')
-  const scrollToEnd = vi.fn()
+  let scrollHeight = 3000
+  Object.defineProperties(scroller, {
+    clientHeight: { value: 500, configurable: true },
+    scrollHeight: {
+      get: () => scrollHeight,
+      set: (value: number) => {
+        scrollHeight = value
+      },
+      configurable: true
+    },
+    scrollTop: { value: 2500, writable: true, configurable: true },
+    offsetWidth: { value: 700, configurable: true },
+    clientWidth: { value: 676, configurable: true }
+  })
+  scroller.getBoundingClientRect = () => new DOMRect(0, 0, 700, 500)
+  document.body.appendChild(scroller)
+
+  const marks = createProgrammaticScrollMarks()
+  const scrollToEnd = vi.fn(() => {
+    const target = scroller.scrollHeight - scroller.clientHeight
+    if (scroller.scrollTop !== target) {
+      scroller.scrollTop = target
+      marks.mark(target)
+    }
+  })
+
   const scrollRef = { current: scroller }
   const contentRef = { current: content }
+  const alignToViewportTop = () => {}
+  const isAlignPending = () => false
+  const restoreScrollOffset = (offset: number) => {
+    scroller.scrollTop = offset
+  }
+  const consumeProgrammaticScroll = (event: Event) =>
+    marks.consume(event, scroller.scrollTop, scroller.scrollHeight - scroller.clientHeight)
+  const reconcileReaderScroll = () => {}
 
-  const { result } = renderHook(() =>
+  const { result, unmount } = renderHook(() =>
     useNativeChatTranscriptScroll({
       scrollRef,
       contentRef,
@@ -36,79 +104,293 @@ it('keeps upward touch scroll from snapping back after pointercancel and detache
       isWorking: false,
       showsTailRow: false,
       isVisible: true,
-      alignToViewportTop: () => {},
-      isAlignPending: () => false,
+      alignToViewportTop,
+      isAlignPending,
       scrollToEnd,
-      restoreScrollOffset: () => {},
-      consumeProgrammaticScroll: () => false,
-      reconcileReaderScroll: () => {},
-      transcriptKey: 'chat-touch'
+      restoreScrollOffset,
+      consumeProgrammaticScroll,
+      reconcileReaderScroll,
+      transcriptKey: 'chat-reader-input'
     })
   )
 
   scrollToEnd.mockClear()
 
-  act(() => {
-    scroller.dispatchEvent(new Event('pointerdown'))
-    scroller.dispatchEvent(new Event('touchstart'))
-    window.dispatchEvent(new Event('pointercancel'))
-    scroller.scrollTop = 2480
-    result.current.onScroll(fakeScrollEvent())
+  const handlers = nativeChatReaderScrollInputHandlers({
+    onReaderScroll: () => result.current.recordReaderScroll(),
+    onLeaveEnd: () => result.current.readerLeavesEnd(),
+    onScrollGesture: (gesture) => result.current.forwardedGesture(gesture)
   })
-  expect(scrollToEnd).not.toHaveBeenCalled()
 
-  act(() => {
-    scroller.scrollTop = 2400
-    result.current.onScroll(fakeScrollEvent())
-  })
-  expect(scrollToEnd).not.toHaveBeenCalled()
-  expect(result.current.isFollowingEnd()).toBe(false)
-})
+  const moveTo = (distance: number) => {
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - distance
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal UIEvent wrapper for scroll handler tests.
+    result.current.onScroll({
+      nativeEvent: new Event('scroll')
+    } as unknown as UIEvent<HTMLDivElement>)
+  }
 
-// Why: clicking the trailing scrollbar edge without dragging leaves no scroll/scrollend event;
-// releasing the pointer at the end must re-arm follow-end while an active drag stays detached.
-it('re-arms follow-end on pointerup at the end without dragging, and stays detached after dragging away', () => {
-  const scroller = createScroller(2500)
-  const content = document.createElement('div')
-  const scrollRef = { current: scroller }
-  const contentRef = { current: content }
+  return {
+    scroller,
+    scroll: () => result.current,
+    handlers,
+    pins: () => scrollToEnd.mock.calls.length,
+    moveTo,
+    grow: (delta: number) => {
+      scrollHeight += delta
+      for (const callback of resizeCallbacks) {
+        callback()
+      }
+    },
+    frames: (count = 2) => {
+      for (let i = 0; i < count; i++) {
+        now += 16
+        const batch = [...rafCallbacks.values()]
+        rafCallbacks.clear()
+        for (const callback of batch) {
+          callback(now)
+        }
+      }
+    },
+    advance: (ms: number) => {
+      now += ms
+    },
+    pointerDown: (clientX: number) => {
+      scroller.dispatchEvent(new Event('pointerdown'))
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal synthetic PointerEvent for scroll input handler tests.
+      const event = {
+        currentTarget: scroller,
+        target: scroller,
+        clientX
+      } as unknown as PointerEvent<HTMLDivElement>
+      handlers.onPointerDown?.(event)
+    },
+    pointerUp: () => {
+      window.dispatchEvent(new Event('pointerup'))
+    },
+    touchDragStart: () => {
+      scroller.dispatchEvent(new Event('pointerdown'))
+      scroller.dispatchEvent(new Event('touchstart'))
+      window.dispatchEvent(new Event('pointercancel'))
+      scroller.dispatchEvent(new Event('touchmove'))
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal synthetic TouchEvent for scroll input handler tests.
+      const event = {
+        currentTarget: scroller,
+        target: scroller
+      } as unknown as TouchEvent<HTMLDivElement>
+      handlers.onTouchMove?.(event)
+    },
+    touchEnd: () => {
+      window.dispatchEvent(new Event('touchend'))
+    },
+    wheel: (deltaY: number) => {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal synthetic WheelEvent for scroll input handler tests.
+      const event = {
+        currentTarget: scroller,
+        target: scroller,
+        deltaY,
+        ctrlKey: false
+      } as unknown as WheelEvent<HTMLDivElement>
+      handlers.onWheel?.(event)
+    },
+    keyDown: (key: string) => {
+      scroller.dispatchEvent(new Event('keydown'))
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal synthetic KeyboardEvent for scroll input handler tests.
+      const event = {
+        currentTarget: scroller,
+        target: scroller,
+        key,
+        shiftKey: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        defaultPrevented: false,
+        nativeEvent: { isComposing: false }
+      } as unknown as KeyboardEvent<HTMLDivElement>
+      handlers.onKeyDown?.(event)
+    },
+    scrollEnd: () => {
+      scroller.dispatchEvent(new Event('scrollend'))
+    },
+    cleanup: () => {
+      unmount()
+      scroller.remove()
+    }
+  }
+}
 
-  const { result } = renderHook(() =>
-    useNativeChatTranscriptScroll({
-      scrollRef,
-      contentRef,
-      itemCount: 20,
-      isWorking: false,
-      showsTailRow: false,
-      isVisible: true,
-      alignToViewportTop: () => {},
-      isAlignPending: () => false,
-      scrollToEnd: () => {},
-      restoreScrollOffset: () => {},
-      consumeProgrammaticScroll: () => false,
-      reconcileReaderScroll: () => {},
-      transcriptKey: 'chat-thumb'
+// Why: follow-end must not snap back on reader touch momentum, small wheel/key/scrollbar/selection
+// moves, or forwarded visual scrolls, while zero-input drift returns to the end and release/downward
+// return re-arms follow-end.
+it.each<{
+  name: string
+  run: (h: Harness) => void
+  following: boolean
+  pins: number
+}>([
+  {
+    name: 'touch drag up 20, touchend, +260ms, momentum to d = 30',
+    run: (h) => {
+      h.touchDragStart()
+      h.moveTo(20)
+      h.touchEnd()
+      h.frames()
+      h.advance(260)
+      h.moveTo(30)
+      h.frames()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'touch drag up 20, touchend, +260ms, momentum to d = 50',
+    run: (h) => {
+      h.touchDragStart()
+      h.moveTo(20)
+      h.touchEnd()
+      h.frames()
+      h.advance(260)
+      h.moveTo(50)
+      h.frames()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'wheel -10 then scroll to 10, scrollend, grow 20',
+    run: (h) => {
+      h.wheel(-10)
+      h.moveTo(10)
+      h.scrollEnd()
+      h.grow(20)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'ArrowUp then scroll to 40, scrollend, grow 20',
+    run: (h) => {
+      h.keyDown('ArrowUp')
+      h.moveTo(40)
+      h.scrollEnd()
+      h.grow(20)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scrollbar press, scroll to 30, pointerup, grow 20',
+    run: (h) => {
+      h.pointerDown(697)
+      h.moveTo(30)
+      h.pointerUp()
+      h.grow(20)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'content press, scroll to 30, grow 20 (still held)',
+    run: (h) => {
+      h.pointerDown(350)
+      h.moveTo(30)
+      h.grow(20)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scrollbar press, scroll to 120, scroll to 30, grow 20 (still held)',
+    run: (h) => {
+      h.pointerDown(697)
+      h.moveTo(120)
+      h.moveTo(30)
+      h.grow(20)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scrollbar press, scroll to 120, scroll to 30, pointerup',
+    run: (h) => {
+      h.pointerDown(697)
+      h.moveTo(120)
+      h.moveTo(30)
+      h.pointerUp()
+    },
+    following: true,
+    pins: 0
+  },
+  {
+    name: 'forwarded wheel -20 then scroll to 20, two frames',
+    run: (h) => {
+      h.scroll().recordReaderScroll()
+      h.scroll().forwardedGesture({ kind: 'wheel', deltaY: -20, zoom: false })
+      h.moveTo(20)
+      h.frames()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scroll to 20 then forwarded wheel -20, two frames',
+    run: (h) => {
+      h.moveTo(20)
+      h.scroll().recordReaderScroll()
+      h.scroll().forwardedGesture({ kind: 'wheel', deltaY: -20, zoom: false })
+      h.frames()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scrollbar press, pointerup, no scroll',
+    run: (h) => {
+      h.pointerDown(697)
+      h.pointerUp()
+    },
+    following: true,
+    pins: 0
+  },
+  {
+    name: 'wheel -40 then scroll to 40, then scroll to 10',
+    run: (h) => {
+      h.wheel(-40)
+      h.moveTo(40)
+      h.moveTo(10)
+    },
+    following: true,
+    pins: 0
+  },
+  {
+    name: 'detached at 30 (wheel up), content press, pointerup',
+    run: (h) => {
+      h.wheel(-30)
+      h.moveTo(30)
+      h.pointerDown(350)
+      h.pointerUp()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scroll to 120 with no input, two frames',
+    run: (h) => {
+      h.moveTo(120)
+      h.frames()
+    },
+    following: true,
+    pins: 1
+  }
+])('transcript scroll input invariant: $name', ({ run, following, pins }) => {
+  const h = createHarness()
+  try {
+    act(() => {
+      run(h)
     })
-  )
-
-  act(() => {
-    scroller.dispatchEvent(new Event('pointerdown'))
-    result.current.readerLeavesEnd()
-  })
-  expect(result.current.isFollowingEnd()).toBe(false)
-
-  act(() => {
-    window.dispatchEvent(new Event('pointerup'))
-  })
-  expect(result.current.isFollowingEnd()).toBe(true)
-
-  // Dragging away past the threshold before releasing stays detached.
-  act(() => {
-    scroller.dispatchEvent(new Event('pointerdown'))
-    result.current.readerLeavesEnd()
-    scroller.scrollTop = 2200
-    result.current.onScroll(fakeScrollEvent())
-    window.dispatchEvent(new Event('pointerup'))
-  })
-  expect(result.current.isFollowingEnd()).toBe(false)
+    expect(h.scroll().isFollowingEnd()).toBe(following)
+    expect(h.pins()).toBe(pins)
+  } finally {
+    h.cleanup()
+  }
 })

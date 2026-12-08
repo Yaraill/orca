@@ -81,6 +81,15 @@ it('counts only a press at the trailing scrollbar edge as a scrollbar press', ()
     scroller.style.direction = 'rtl'
     expect(isTrailingScrollbarPress(scroller, scroller, 6)).toBe(true)
     expect(isTrailingScrollbarPress(scroller, scroller, 694)).toBe(false)
+
+    scroller.style.direction = 'ltr'
+    scroller.style.scrollbarGutter = 'stable both-edges'
+    Object.defineProperties(scroller, {
+      offsetWidth: { value: 700, configurable: true },
+      clientWidth: { value: 676, configurable: true }
+    })
+    expect(isTrailingScrollbarPress(scroller, scroller, 680)).toBe(false)
+    expect(isTrailingScrollbarPress(scroller, scroller, 690)).toBe(true)
   } finally {
     scroller.remove()
   }

@@ -25,10 +25,13 @@ export function isTrailingScrollbarPress(
     return false
   }
   const rect = scroller.getBoundingClientRect()
-  const hitWidth = Math.max(SCROLLBAR_HIT_PX, scroller.offsetWidth - scroller.clientWidth)
-  const isRtl =
-    typeof getComputedStyle === 'function' && getComputedStyle(scroller).direction === 'rtl'
-  const distanceFromTrailingEdge = isRtl ? clientX - rect.left : rect.right - clientX
+  const style = typeof getComputedStyle === 'function' ? getComputedStyle(scroller) : null
+  const gutters = scroller.offsetWidth - scroller.clientWidth
+  // stable both-edges reserves the scrollbar's width on each side.
+  const scrollbar = style?.scrollbarGutter?.includes('both-edges') ? gutters / 2 : gutters
+  const hitWidth = Math.max(SCROLLBAR_HIT_PX, scrollbar)
+  const distanceFromTrailingEdge =
+    style?.direction === 'rtl' ? clientX - rect.left : rect.right - clientX
   return distanceFromTrailingEdge <= hitWidth
 }
 

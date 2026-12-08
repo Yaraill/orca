@@ -26988,6 +26988,7 @@
       "full": "Repository root",
       "back": "Back to {{path}}",
       "retry": "Retry",
+      "startingDistro": "Starting {{distro}}…",
       "sparseStatus": "Sparse checkout",
       "scopeDetails": "About sparse checkout scope",
       "scopeExplanation": "The folder picker changes what you see, not which files are checked out. Repository root includes the checked-out root and ancestor files.",

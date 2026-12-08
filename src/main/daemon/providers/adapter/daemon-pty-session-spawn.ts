@@ -203,7 +203,9 @@ export abstract class DaemonPtySessionSpawn extends DaemonPtySpawnResult {
     if (this.killedSessionTombstones.has(sessionId)) {
       throw new TerminalKilledError(sessionId)
     }
-    await holdPassiveRestoreOfStoppedWslDistro(opts, wslDistro)
+    await holdPassiveRestoreOfStoppedWslDistro(opts, wslDistro, () =>
+      this.hasLiveSession(sessionId)
+    )
 
     if (opts.isNewSession) {
       await this.replaceUnhealthyMacResolverDaemonBeforeNewPty()

@@ -62,6 +62,7 @@ export abstract class DaemonPtySpawnRequest extends DaemonPtyRuntimeState {
     }
   ): Promise<SnapshotCheckpointResult>
   protected abstract markSessionDirty(sessionId: string): void
+  abstract hasLiveSession(id: string): Promise<boolean>
   protected abstract writeSessionCheckpoint(
     sessionId: string,
     opts: { final: boolean; teardown: boolean }

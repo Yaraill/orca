@@ -122,6 +122,10 @@ async function checkFolderWorkspacePtyPath(
   }
   if (passiveWslRestore) {
     const blocked = await blockedWslDistroForPath(workspace.folderPath)
+    // On a mapped drive the provider holds, after checking whether the shell is still live.
+    if (blocked && !isWslUncPath(workspace.folderPath)) {
+      return
+    }
     if (blocked) {
       throw new Error(wslDistroHoldMessage(blocked.distro, blocked.state))
     }

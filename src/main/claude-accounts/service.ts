@@ -204,7 +204,7 @@ export class ClaudeAccountService {
         signedOutAt
       )
       if (next) {
-        this.store.updateSettings({ claudeManagedAccounts: next })
+        this.store.updateSettings({ claudeManagedAccounts: next }, { notifyListeners: true })
       }
     })
   }

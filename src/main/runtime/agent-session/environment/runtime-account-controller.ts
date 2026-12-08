@@ -182,7 +182,7 @@ export class RuntimeAccountController {
     const { rateLimits } = this.requireServices()
     await Promise.allSettled([
       rateLimits.refresh(displayedAccounts),
-      rateLimits.fetchInactiveClaudeAccountsOnOpen(),
+      rateLimits.fetchInactiveClaudeAccountsOnOpen(false, true),
       rateLimits.fetchInactiveCodexAccountsOnOpen()
     ])
   }

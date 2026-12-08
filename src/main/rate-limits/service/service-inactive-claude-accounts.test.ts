@@ -104,3 +104,66 @@ it.each([
   }
   expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(2)
 })
+
+it('forces retry past retryAtMs and rejected-token holds and coalesces concurrent forced refreshes', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(start)
+  const service = new RateLimitService()
+  service.setInactiveClaudeAccountsResolver(() => [{ id: 'idle' }])
+
+  vi.mocked(fetchClaudeOAuthUsage).mockRejectedValueOnce(
+    new OAuthUsageError('Claude usage is rate limited right now.', 429, true, 300_000)
+  )
+  await service.fetchInactiveClaudeAccountsOnOpen()
+  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(1)
+
+  // Non-forced open respects active Retry-After.
+  vi.setSystemTime(start + 61_000)
+  await service.fetchInactiveClaudeAccountsOnOpen()
+  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(1)
+
+  // Forced refresh bypasses active Retry-After directly.
+  vi.mocked(fetchClaudeOAuthUsage).mockResolvedValueOnce({
+    provider: 'claude',
+    session: { usedPercent: 40, windowMinutes: 300, resetsAt: null, resetDescription: null },
+    weekly: null,
+    updatedAt: start + 61_500,
+    error: null,
+    status: 'ok'
+  })
+  await service.fetchInactiveClaudeAccountsOnOpen(false, true)
+  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(2)
+  expect(
+    (await service.getState()).inactiveClaudeAccounts[0]?.rateLimits?.session?.usedPercent
+  ).toBe(40)
+
+  // Forced refresh arriving mid-non-forced pass queues a single forced pass and resolves per pass.
+  const nonForcedPass = Promise.withResolvers<Awaited<ReturnType<typeof fetchClaudeOAuthUsage>>>()
+  vi.mocked(fetchClaudeOAuthUsage)
+    .mockImplementationOnce(() => nonForcedPass.promise)
+    .mockResolvedValueOnce({
+      provider: 'claude',
+      session: { usedPercent: 25, windowMinutes: 300, resetsAt: null, resetDescription: null },
+      weekly: null,
+      updatedAt: start + 123_000,
+      error: null,
+      status: 'ok'
+    })
+  vi.setSystemTime(start + 122_000)
+  const regular = service.fetchInactiveClaudeAccountsOnOpen(false, false)
+  const forced1 = service.fetchInactiveClaudeAccountsOnOpen(false, true)
+  const forced2 = service.fetchInactiveClaudeAccountsOnOpen(false, true)
+  nonForcedPass.resolve({
+    provider: 'claude',
+    session: { usedPercent: 10, windowMinutes: 300, resetsAt: null, resetDescription: null },
+    weekly: null,
+    updatedAt: start + 122_500,
+    error: null,
+    status: 'ok'
+  })
+  await Promise.all([regular, forced1, forced2])
+  expect(fetchClaudeOAuthUsage).toHaveBeenCalledTimes(4)
+  expect(
+    (await service.getState()).inactiveClaudeAccounts[0]?.rateLimits?.session?.usedPercent
+  ).toBe(25)
+})

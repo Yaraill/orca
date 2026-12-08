@@ -27,6 +27,7 @@ export function useNativeChatReaderInputActivity({
   hasReaderInput: () => boolean
   isReaderHolding: () => boolean
   noteReaderInput: () => void
+  noteForwardedTouch: () => void
   setClosingOnEnd: (closing: boolean) => void
   setLastScrollProgrammatic: (programmatic: boolean) => void
   clearReaderInput: () => void
@@ -35,6 +36,7 @@ export function useNativeChatReaderInputActivity({
   const touchHeldRef = useRef(false)
   const closingOnEndRef = useRef(false)
   const recentInputAtRef = useRef(0)
+  const recentForwardedTouchAtRef = useRef(0)
   const lastScrollProgrammaticRef = useRef(false)
 
   const clearReaderInput = useCallback(() => {
@@ -42,11 +44,18 @@ export function useNativeChatReaderInputActivity({
     touchHeldRef.current = false
     closingOnEndRef.current = false
     recentInputAtRef.current = 0
+    recentForwardedTouchAtRef.current = 0
     lastScrollProgrammaticRef.current = false
   }, [])
 
   const noteReaderInput = useCallback(() => {
     recentInputAtRef.current = performance.now()
+  }, [])
+
+  const noteForwardedTouch = useCallback(() => {
+    const now = performance.now()
+    recentInputAtRef.current = now
+    recentForwardedTouchAtRef.current = now
   }, [])
 
   const setClosingOnEnd = useCallback((closing: boolean) => {
@@ -58,7 +67,11 @@ export function useNativeChatReaderInputActivity({
   }, [])
 
   const isReaderHolding = useCallback(
-    (): boolean => pointerHeldRef.current || touchHeldRef.current,
+    (): boolean =>
+      pointerHeldRef.current ||
+      touchHeldRef.current ||
+      (recentForwardedTouchAtRef.current > 0 &&
+        performance.now() - recentForwardedTouchAtRef.current <= READER_INPUT_WINDOW_MS),
     []
   )
 
@@ -115,7 +128,7 @@ export function useNativeChatReaderInputActivity({
       beginHold(pointerHeldRef)
     }
     const onPointerUp = (): void => {
-      endHold(pointerHeldRef, false)
+      endHold(pointerHeldRef, true)
     }
     const onPointerCancel = (): void => {
       endHold(pointerHeldRef, true)
@@ -167,6 +180,7 @@ export function useNativeChatReaderInputActivity({
     hasReaderInput,
     isReaderHolding,
     noteReaderInput,
+    noteForwardedTouch,
     setClosingOnEnd,
     setLastScrollProgrammatic,
     clearReaderInput

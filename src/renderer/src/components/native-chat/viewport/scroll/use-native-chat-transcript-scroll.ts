@@ -7,9 +7,9 @@ import { useNativeChatForwardedScroll } from './use-native-chat-forwarded-scroll
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { UIEventHandler } from 'react'
 import {
-  distanceFromBottom,
   geometryOf,
   hasMeasurableViewport,
+  isNearBottom,
   NATIVE_CHAT_FOLLOW_REARM_PX,
   nextFollowingEnd,
   readerGestureDirection,
@@ -72,6 +72,7 @@ export function useNativeChatTranscriptScroll({
     hasReaderInput,
     isReaderHolding,
     noteReaderInput,
+    noteForwardedTouch,
     setClosingOnEnd,
     setLastScrollProgrammatic,
     clearReaderInput
@@ -168,7 +169,7 @@ export function useNativeChatTranscriptScroll({
         !programmatic &&
         !isAlignPending() &&
         !readerInput &&
-        distanceFromBottom(geometry) > 1
+        !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
       ) {
         scrollToEndWhenMeasurable()
       }
@@ -292,12 +293,14 @@ export function useNativeChatTranscriptScroll({
   // A report from a surface the transcript never hears is the reader's input for the scroll it explains.
   const forwardedReaderGesture = useCallback(
     (gesture: ReaderGesture) => {
-      if (gesture.kind === 'touch-drag' || readerGestureDirection(gesture) < 0) {
+      if (gesture.kind === 'touch-drag') {
+        noteForwardedTouch()
+      } else if (readerGestureDirection(gesture) < 0) {
         noteReaderInput()
       }
       forwardedGesture(gesture)
     },
-    [forwardedGesture, noteReaderInput]
+    [forwardedGesture, noteForwardedTouch, noteReaderInput]
   )
 
   return {

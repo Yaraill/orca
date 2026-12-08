@@ -381,6 +381,47 @@ it.each<{
     },
     following: true,
     pins: 1
+  },
+  {
+    name: 'forwarded-2px-steps-scroll-first',
+    run: (h) => {
+      for (let i = 0; i < 3; i++) {
+        h.advance(300)
+        const distance =
+          h.scroller.scrollHeight - h.scroller.clientHeight - h.scroller.scrollTop + 2
+        h.moveTo(distance)
+        h.scroll().forwardedGesture({ kind: 'wheel', deltaY: -2, zoom: false })
+        h.frames()
+      }
+      expect(h.scroller.scrollHeight - h.scroller.clientHeight - h.scroller.scrollTop).toBe(6)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'probe-content-pointerup-before-scroll-event',
+    run: (h) => {
+      h.pointerDown(350)
+      h.scroller.scrollTop = 2470
+      h.pointerUp()
+      h.moveTo(30)
+      h.frames()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'probe-forwarded-touch-held-reapproach-grow',
+    run: (h) => {
+      h.scroll().forwardedGesture({ kind: 'touch-drag' })
+      h.moveTo(120)
+      h.scroll().forwardedGesture({ kind: 'touch-drag' })
+      h.moveTo(30)
+      h.grow(20)
+      h.frames()
+    },
+    following: false,
+    pins: 0
   }
 ])('transcript scroll input invariant: $name', ({ run, following, pins }) => {
   const h = createHarness()

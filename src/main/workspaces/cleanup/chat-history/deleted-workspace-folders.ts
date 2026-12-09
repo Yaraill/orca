@@ -8,6 +8,7 @@ import { buildKnownOrcaWorkspaceLayouts } from '../../../../shared/worktree/visi
 import { isPathAbsentError } from '../../../filesystem/local-file-io/filesystem-path-containment'
 import { readAllWorktreeMetaForHost } from '../../../persistence/host-qualified-worktree-meta'
 import { listWorkspaceCleanupOwnedRepos } from '../workspace-cleanup-run-evidence'
+import { collectTombstoneScope } from './deleted-workspace-tombstones'
 import { FolderSiblingNames } from './gone-folder-sibling-names'
 
 // Folders are compared by filesystem identity, so symlinks, case and Unicode spellings are the OS's call.
@@ -102,7 +103,8 @@ export function listedCatalogFingerprint(store: RuntimeStore): string {
     store.getRepos().map((repo) => [repo.path, repo.worktreeBasePath]),
     workspaceDir,
     nestWorkspaces,
-    workspaceDirHistory
+    workspaceDirHistory,
+    store.getDeletedWorkspaceFolders?.() ?? []
   ])
 }
 
@@ -259,10 +261,11 @@ async function isInsideListedFolder(directory: string, listed: ListedFolders): P
 export async function readWorkspaceParents(
   store: RuntimeStore,
   listed: ListedFolders,
-  signal?: AbortSignal
-): Promise<{ scopePaths: string[]; ids: Set<Identity> }> {
+  signal?: AbortSignal,
+  now = Date.now()
+): Promise<{ scopePaths: string[]; ids: Set<Identity>; tombstoneKeys: Map<string, number> }> {
   const settings = store.getSettings()
-  const scopePaths: string[] = []
+  const scopePathSet = new Set<string>()
   const ids = new Set<Identity>()
   for (const repo of listWorkspaceCleanupOwnedRepos(store).values()) {
     signal?.throwIfAborted()
@@ -288,14 +291,15 @@ export async function readWorkspaceParents(
       }
       ids.add(id)
       // Scope both spellings: agents record the physical cwd, settings hold the configured one.
-      scopePaths.push(directory)
+      scopePathSet.add(directory)
       const real = await realpath(directory).catch(() => null)
       if (real && real !== directory) {
-        scopePaths.push(real)
+        scopePathSet.add(real)
       }
     }
   }
-  return { scopePaths, ids }
+  const tombstoneKeys = await collectTombstoneScope(store, now, scopePathSet, signal)
+  return { scopePaths: [...scopePathSet], ids, tombstoneKeys }
 }
 
 /**

@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import {
   AI_VAULT_SCOPE_PATHS_MAX_COUNT,
   aiVaultHistoryAgents,
@@ -204,8 +205,25 @@ export async function isLegacyTargetEligible(
   folderKey: string,
   stillGone: () => Promise<boolean>,
   kept: { idleGrace: number; resumedElsewhere: number; unreadable: number },
-  groupKept: GoneFolderGroupKeptCounts
+  groupKept: GoneFolderGroupKeptCounts,
+  removedAt?: number
 ): Promise<boolean> {
+  if (removedAt !== undefined) {
+    const listedMs = target.modifiedAt ? Date.parse(target.modifiedAt) : Number.NaN
+    if (Number.isFinite(listedMs) && listedMs > removedAt) {
+      kept.idleGrace += 1
+      return false
+    }
+    const stats = await stat(target.filePath).catch(() => null)
+    if (!stats) {
+      kept.unreadable += 1
+      return false
+    }
+    if (stats.mtimeMs > removedAt) {
+      kept.idleGrace += 1
+      return false
+    }
+  }
   const verdict =
     target.agent === 'codex'
       ? await checkCodexRolloutStillIdleInGoneFolder(target.filePath, folderKey, Date.now())
@@ -229,7 +247,8 @@ export async function countOtherAgentsInGoneFolders(
   listed: ListedFolders,
   settings: Pick<GlobalSettings, 'telemetry'>,
   resumed: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  tombstoneKeys?: ReadonlyMap<string, number>
 ): Promise<number> {
   if (
     cwds.length === 0 ||
@@ -248,7 +267,14 @@ export async function countOtherAgentsInGoneFolders(
     const pending = goneByPath.get(cwd) ?? goneFolderOf(cwd)
     goneByPath.set(cwd, pending)
     const folder = await pending
-    if (folder && parentIds.has(folder.ancestorId) && !listed.claims.has(goneFolderKey(folder))) {
+    if (!folder) {
+      continue
+    }
+    const key = goneFolderKey(folder)
+    if (
+      (parentIds.has(folder.ancestorId) || Boolean(tombstoneKeys?.has(key))) &&
+      !listed.claims.has(key)
+    ) {
       count += 1
     }
   }

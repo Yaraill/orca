@@ -5,9 +5,11 @@ import {
   normalizeExecutionHostId
 } from '../../../../shared/execution-host/execution-host'
 import { parseWslUncPath } from '../../../../shared/file-access/wsl-paths'
+import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
 import { WORKSPACE_CLEANUP_RULE_GRACE_MS } from '../../../../shared/workspace-cleanup/workspace-cleanup-evaluation'
 import { splitWorktreeId } from '../../../../shared/worktree/id'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import { readAllWorktreeMetaForHost } from '../../../persistence/host-qualified-worktree-meta'
 import { agentSessionRecordLastUsedAt } from '../../../runtime/agent-session/records/agent-session-record-forget'
 import type { RuntimeStore } from '../../../runtime/construction/runtime-store-contract'
 import type { ChatHistoryCleanupAgentTotals } from '../../../telemetry/deleted-chats-telemetry'
@@ -20,6 +22,7 @@ import {
 
 export type NativeChatSweepClassification =
   | { kind: 'candidate'; path: string }
+  | { kind: 'folderCandidate'; workspaceId: string; removedAt: number }
   | { kind: 'outOfScope' }
   | { kind: 'activeOrOpen' }
   | { kind: 'idleGrace' }
@@ -27,14 +30,31 @@ export type NativeChatSweepClassification =
 /** Classifies a native chat for workspace-deletion cleanup without touching the filesystem. */
 export function classifyNativeChatForSweep(
   record: AgentSessionRecord,
-  now: number
+  now: number,
+  folderTombstones?: ReadonlyMap<string, number>
 ): NativeChatSweepClassification {
   const { location } = record
   if (
     normalizeExecutionHostId(location.executionHostId) !== LOCAL_EXECUTION_HOST_ID ||
-    location.wslDistro !== null ||
-    location.workspaceKind !== 'git-worktree'
+    location.wslDistro !== null
   ) {
+    return { kind: 'outOfScope' }
+  }
+  if (location.workspaceKind === 'folder') {
+    const removedAt = folderTombstones?.get(location.workspaceId)
+    if (removedAt === undefined) {
+      return { kind: 'outOfScope' }
+    }
+    if (!agentSessionLeaseIsReleased(record.lease)) {
+      return { kind: 'activeOrOpen' }
+    }
+    const lastUsedAt = agentSessionRecordLastUsedAt(record)
+    if (now - lastUsedAt < WORKSPACE_CLEANUP_RULE_GRACE_MS || lastUsedAt > removedAt) {
+      return { kind: 'idleGrace' }
+    }
+    return { kind: 'folderCandidate', workspaceId: location.workspaceId, removedAt }
+  }
+  if (location.workspaceKind !== 'git-worktree') {
     return { kind: 'outOfScope' }
   }
   const path = splitWorktreeId(location.workspaceId)?.worktreePath
@@ -48,6 +68,18 @@ export function classifyNativeChatForSweep(
     return { kind: 'idleGrace' }
   }
   return { kind: 'candidate', path }
+}
+
+function isWorkspaceIdListed(store: RuntimeStore, workspaceId: string): boolean {
+  for (const fw of store.getFolderWorkspaces?.() ?? []) {
+    if (fw.id === workspaceId || folderWorkspaceKey(fw.id) === workspaceId) {
+      return true
+    }
+  }
+  return (
+    Object.hasOwn(store.getAllWorktreeMeta(), workspaceId) ||
+    Object.hasOwn(readAllWorktreeMetaForHost(store, LOCAL_EXECUTION_HOST_ID), workspaceId)
+  )
 }
 
 /**
@@ -139,6 +171,9 @@ export async function sweepNativeChatsWithTelemetry(input: {
   signal?: AbortSignal
   listed: ListedFolders
   parentIds: Set<string>
+  tombstoneKeys?: ReadonlyMap<string, number>
+  extraTombstoneKeys?: ReadonlyMap<string, number>
+  folderTombstones?: ReadonlyMap<string, number>
   listNativeChats?: () => readonly AgentSessionRecord[]
   forgetNativeChats?: (
     chats: AgentSessionRecord[],
@@ -172,10 +207,18 @@ export async function sweepNativeChatsWithTelemetry(input: {
     }
   }
   const candidates: { path: string; chat: AgentSessionRecord }[] = []
+  const folderCandidates: { chat: AgentSessionRecord; workspaceId: string; removedAt: number }[] =
+    []
   for (const record of listNativeChats()) {
-    const classified = classifyNativeChatForSweep(record, input.now)
+    const classified = classifyNativeChatForSweep(record, input.now, input.folderTombstones)
     if (classified.kind === 'candidate') {
       candidates.push({ path: classified.path, chat: record })
+    } else if (classified.kind === 'folderCandidate') {
+      folderCandidates.push({
+        chat: record,
+        workspaceId: classified.workspaceId,
+        removedAt: classified.removedAt
+      })
     } else if (classified.kind === 'outOfScope') {
       outOfScope += 1
     } else {
@@ -189,6 +232,9 @@ export async function sweepNativeChatsWithTelemetry(input: {
       signal: input.signal,
       listed: input.listed,
       parentIds: input.parentIds,
+      tombstoneKeys: input.tombstoneKeys,
+      extraTombstoneKeys: input.extraTombstoneKeys,
+      now: input.now,
       isEnabled: isOrcaChatsEnabled,
       kept: groupKept,
       onKept: () => {
@@ -196,16 +242,71 @@ export async function sweepNativeChatsWithTelemetry(input: {
       }
     },
     candidates,
-    async (_key, chats, stillGone) => {
-      const removed = await forgetNativeChats(chats, stillGone)
+    async (key, chats, stillGone) => {
+      const removedAt = input.tombstoneKeys?.get(key)
+      const eligible =
+        removedAt === undefined
+          ? chats
+          : chats.filter((chat) => {
+              if (agentSessionRecordLastUsedAt(chat) > removedAt) {
+                nativeKept.idleGrace += 1
+                totals.kept += 1
+                return false
+              }
+              return true
+            })
+      if (eligible.length === 0) {
+        return { deleted: 0, failed: 0, freedBytes: 0 }
+      }
+      const removed = await forgetNativeChats(eligible, async (chat) => {
+        if (removedAt !== undefined && agentSessionRecordLastUsedAt(chat) > removedAt) {
+          return false
+        }
+        return stillGone()
+      })
       const skipped = removed.skipped?.length ?? 0
-      const otherKept = Math.max(0, chats.length - removed.deleted - removed.failed - skipped)
+      const otherKept = Math.max(0, eligible.length - removed.deleted - removed.failed - skipped)
       nativeKept.uncopied += skipped
       nativeKept.activeOrOpen += otherKept
       totals.kept += skipped + otherKept
       return removed
     }
   )
+  if (folderCandidates.length > 0 && !input.signal?.aborted) {
+    const unlisted: AgentSessionRecord[] = []
+    const removedAtBySession = new Map<string, number>()
+    for (const item of folderCandidates) {
+      if (isWorkspaceIdListed(input.store, item.workspaceId)) {
+        groupKept.listedClaim += 1
+        totals.kept += 1
+        continue
+      }
+      unlisted.push(item.chat)
+      removedAtBySession.set(item.chat.sessionId, item.removedAt)
+    }
+    if (unlisted.length > 0) {
+      const removed = await forgetNativeChats(unlisted, async (chat) => {
+        const removedAt = removedAtBySession.get(chat.sessionId)
+        return (
+          !input.signal?.aborted &&
+          isOrcaChatsEnabled() &&
+          !isWorkspaceIdListed(input.store, chat.location.workspaceId) &&
+          (removedAt === undefined || agentSessionRecordLastUsedAt(chat) <= removedAt)
+        )
+      })
+      const skipped = removed.skipped?.length ?? 0
+      const otherKept = Math.max(0, unlisted.length - removed.deleted - removed.failed - skipped)
+      nativeKept.uncopied += skipped
+      nativeKept.activeOrOpen += otherKept
+      totals.kept += skipped + otherKept
+      result.deleted += removed.deleted
+      result.failed += removed.failed
+      result.freedBytes += removed.freedBytes
+      for (const sessionId of removed.skipped ?? []) {
+        ;(result.skipped ??= []).push(sessionId)
+      }
+    }
+  }
   totals.deleted += result.deleted
   totals.bytes += result.freedBytes
   totals.failed += result.failed

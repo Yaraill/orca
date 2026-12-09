@@ -15,6 +15,10 @@ import {
   type StoreDomainOperations
 } from './store-domain-composition'
 import type { PersistedState } from '../../../shared/orca-profiles/persisted-state-types'
+import {
+  appendDeletedWorkspaceFolderTombstone,
+  type DeletedWorkspaceFolderTombstone
+} from '../../../shared/workspace-cleanup/deleted-workspace-folder-tombstone'
 import type { ExecutionHostId } from '../../../shared/execution-host/execution-host'
 import type { WorktreeMeta } from '../../../shared/worktree/meta-types'
 import { peekWorktreeMetaForHost as peekWorktreeMetaForHostOperation } from './worktree-metadata/worktree-identity-metadata'
@@ -269,6 +273,22 @@ export class Store {
       throw new Error('SQLite profile-state quarantine is unavailable')
     }
     return authority.quarantineDatabase(quarantineRoot, reason)
+  }
+
+  getDeletedWorkspaceFolders(): DeletedWorkspaceFolderTombstone[] {
+    return (this.state.deletedWorkspaceFolders ?? []).map((entry) => ({
+      ...entry,
+      ...(entry.priorPaths ? { priorPaths: [...entry.priorPaths] } : {})
+    }))
+  }
+
+  recordDeletedWorkspaceFolder(entry: DeletedWorkspaceFolderTombstone, now = Date.now()): void {
+    this.state.deletedWorkspaceFolders = appendDeletedWorkspaceFolderTombstone(
+      this.state.deletedWorkspaceFolders,
+      entry,
+      now
+    )
+    scheduleSave(this.domains.scheduling, ['deletedWorkspaceFolders'])
   }
 
   freezeWrites(): void {

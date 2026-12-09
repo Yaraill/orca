@@ -7,6 +7,7 @@ import { useNativeChatForwardedScroll } from './use-native-chat-forwarded-scroll
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { UIEventHandler } from 'react'
 import {
+  distanceFromBottom,
   geometryOf,
   hasMeasurableViewport,
   isNearBottom,
@@ -56,6 +57,7 @@ export function useNativeChatTranscriptScroll({
   const detachedScrollTopRef = useRef<number | null>(null)
   const isVisibleRef = useRef(isVisible)
   const previousIsVisibleRef = useRef(isVisible)
+  const previousDistanceFromEndRef = useRef(Number.POSITIVE_INFINITY)
 
   const syncScrollState = useCallback((): ScrollGeometry | null => {
     const element = scrollRef.current
@@ -68,31 +70,29 @@ export function useNativeChatTranscriptScroll({
     return geometry
   }, [scrollRef, setShowJump])
 
-  const {
-    hasReaderInput,
-    isReaderHolding,
-    noteReaderInput,
-    noteForwardedTouch,
-    setClosingOnEnd,
-    setLastScrollProgrammatic,
-    clearReaderInput
-  } = useNativeChatReaderInputActivity({
-    scrollRef,
-    isVisibleRef,
-    followingRef,
-    isAlignPending,
-    syncScrollState,
-    onReturnToEnd
-  })
+  const { hasReaderInput, noteReaderInput, setLastScrollProgrammatic, clearReaderInput } =
+    useNativeChatReaderInputActivity({
+      scrollRef,
+      isVisibleRef,
+      followingRef,
+      previousDistanceFromEndRef,
+      isAlignPending,
+      syncScrollState,
+      onReturnToEnd
+    })
 
   const leaveEnd = useCallback(() => {
     followingRef.current = false
     setLastScrollProgrammatic(false)
     onLeaveEnd?.()
+    const element = scrollRef.current
+    if (element) {
+      previousDistanceFromEndRef.current = distanceFromBottom(geometryOf(element))
+    }
     // Replace a pending virtualizer target before the browser applies the gesture.
     reconcileReaderScroll(true)
     syncScrollState()
-  }, [onLeaveEnd, reconcileReaderScroll, setLastScrollProgrammatic, syncScrollState])
+  }, [onLeaveEnd, reconcileReaderScroll, scrollRef, setLastScrollProgrammatic, syncScrollState])
 
   const { clearForwardedScroll, observeForwardedMovement, forwardedGesture, deferPinIfForwarding } =
     useNativeChatForwardedScroll({
@@ -136,26 +136,21 @@ export function useNativeChatTranscriptScroll({
       observeForwardedMovement(geometry, programmatic)
       const wasFollowing = followingRef.current
       const readerInput = hasReaderInput()
-      const intent = {
+      followingRef.current = nextFollowingEnd({
         following: wasFollowing,
         programmatic,
         geometry,
         previous,
+        previousDistanceFromEnd: previousDistanceFromEndRef.current,
         settling: isAlignPending(),
-        hasReaderInput: readerInput,
-        readerHolding: isReaderHolding()
-      }
-      followingRef.current = nextFollowingEnd(intent)
-      setClosingOnEnd(
-        intent.readerHolding &&
-          !followingRef.current &&
-          nextFollowingEnd({ ...intent, readerHolding: false })
-      )
+        hasReaderInput: readerInput
+      })
       if (wasFollowing && !followingRef.current) {
         clearForwardedScroll()
         onLeaveEnd?.()
       }
       reconcileReaderScroll(false)
+      previousDistanceFromEndRef.current = distanceFromBottom(geometry)
       syncScrollState()
       if (readerReturn.readerReturned(geometry, programmatic)) {
         onReturnToEnd?.()
@@ -176,7 +171,6 @@ export function useNativeChatTranscriptScroll({
       consumeProgrammaticScroll,
       hasReaderInput,
       isAlignPending,
-      isReaderHolding,
       observeForwardedMovement,
       onLeaveEnd,
       onReturnToEnd,
@@ -184,7 +178,6 @@ export function useNativeChatTranscriptScroll({
       reconcileReaderScroll,
       scrollRef,
       scrollToEndWhenMeasurable,
-      setClosingOnEnd,
       setLastScrollProgrammatic,
       syncScrollState,
       takePendingApplicationGeometry
@@ -231,6 +224,7 @@ export function useNativeChatTranscriptScroll({
       followingRef.current = true
       detachedScrollTopRef.current = null
       previousGeometryRef.current = null
+      previousDistanceFromEndRef.current = Number.POSITIVE_INFINITY
       clearReaderInput()
       takePendingApplicationGeometry?.()
     }
@@ -280,12 +274,8 @@ export function useNativeChatTranscriptScroll({
     scrollRef,
     contentRef,
     isVisibleRef,
-    previousGeometryRef,
     observeResize: readerReturn.observeResize,
     followingRef,
-    isReaderHolding,
-    isAlignPending,
-    onReturnToEnd,
     scrollToEndWhenMeasurable,
     syncScrollState
   })
@@ -293,14 +283,12 @@ export function useNativeChatTranscriptScroll({
   // A report from a surface the transcript never hears is the reader's input for the scroll it explains.
   const forwardedReaderGesture = useCallback(
     (gesture: ReaderGesture) => {
-      if (gesture.kind === 'touch-drag') {
-        noteForwardedTouch()
-      } else if (readerGestureDirection(gesture) < 0) {
+      if (gesture.kind === 'touch-drag' || readerGestureDirection(gesture) < 0) {
         noteReaderInput()
       }
       forwardedGesture(gesture)
     },
-    [forwardedGesture, noteForwardedTouch, noteReaderInput]
+    [forwardedGesture, noteReaderInput]
   )
 
   return {

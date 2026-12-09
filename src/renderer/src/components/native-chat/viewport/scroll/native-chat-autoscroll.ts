@@ -42,25 +42,8 @@ export function shouldShowJumpToLatest(
   return distanceFromBottom(geometry) > threshold
 }
 
-/** The end, give or take rounding: a reader past it has left, and a hold re-arms only inside it. */
+/** Allow bottom rounding noise without following a reader who moved up a line. */
 export const NATIVE_CHAT_FOLLOW_REARM_PX = 4
-
-const DOWNWARD_SCROLL_EPSILON_PX = 1
-
-/** Content below a detached reader shrank from outside the Jump band back into it. */
-export function shrunkIntoEndBand(
-  previous: ScrollGeometry | null,
-  geometry: ScrollGeometry
-): boolean {
-  return (
-    previous !== null &&
-    previous.clientHeight > 0 &&
-    geometry.clientHeight > 0 &&
-    geometry.scrollHeight < previous.scrollHeight &&
-    !isNearBottom(previous, NATIVE_CHAT_BOTTOM_THRESHOLD_PX) &&
-    isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
-  )
-}
 
 export type FollowIntent = {
   following: boolean
@@ -69,48 +52,37 @@ export type FollowIntent = {
   geometry: ScrollGeometry
   /** Scroll geometry before this scroll event, when known. */
   previous: ScrollGeometry | null
+  /** Distance from the end at the previous scroll event. */
+  previousDistanceFromEnd: number
   /** A pending jump can shrink/clamp onto the end as rows measure; that does not mean the reader arrived. */
   settling: boolean
-  /** Whether pointer, key, or focus reader input is active for an unmarked upward scroll. */
+  /** Whether pointer, key, focus, or forwarded reader input is active for an unmarked upward scroll. */
   hasReaderInput: boolean
-  /** A pointer or touch is down on the transcript; its release decides re-arming. */
-  readerHolding: boolean
 }
 
-/** The reader leaves by moving up past the end band, and returns by moving toward the end into the Jump band. */
+/** Upward non-programmatic scrolls with reader input and unchanged extent detach; detached views rearm while closing on the tail. */
 export function nextFollowingEnd(intent: FollowIntent): boolean {
   if (intent.programmatic || intent.settling) {
     return intent.following
   }
-  const { previous, geometry } = intent
   if (intent.following) {
-    return !(
+    const { previous, geometry } = intent
+    if (
       intent.hasReaderInput &&
-      previous !== null &&
+      previous &&
       previous.scrollHeight === geometry.scrollHeight &&
       previous.clientHeight === geometry.clientHeight &&
       geometry.scrollTop < previous.scrollTop &&
       !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
-    )
-  }
-  if (isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)) {
+    ) {
+      return false
+    }
     return true
   }
-  const movedDown =
-    previous !== null && geometry.scrollTop - previous.scrollTop > DOWNWARD_SCROLL_EPSILON_PX
-  return (
-    (movedDown || shrunkIntoEndBand(previous, geometry)) &&
-    !intent.readerHolding &&
-    isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
-  )
-}
-
-/** A released hold follows at the end, or where its last scroll was closing on it. */
-export function followsAfterHold(geometry: ScrollGeometry, closingOnEnd: boolean): boolean {
-  return isNearBottom(
-    geometry,
-    closingOnEnd ? NATIVE_CHAT_BOTTOM_THRESHOLD_PX : NATIVE_CHAT_FOLLOW_REARM_PX
-  )
+  if (distanceFromBottom(intent.geometry) > intent.previousDistanceFromEnd) {
+    return false
+  }
+  return isNearBottom(intent.geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
 }
 
 /** A reader input that can move the transcript, reduced to what decides following. */
@@ -148,7 +120,7 @@ export function readerGestureDirection(gesture: ReaderGesture): -1 | 0 | 1 {
 /** Gestures that cannot leave the tail must not strand a following view without a scroll event. */
 export function readerGestureLeavesEnd(gesture: ReaderGesture, geometry: ScrollGeometry): boolean {
   const contentAbove = geometry.scrollTop > 0
-  const awayFromEnd = !isNearBottom(geometry, NATIVE_CHAT_BOTTOM_THRESHOLD_PX)
+  const awayFromEnd = !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
   switch (gesture.kind) {
     case 'wheel':
       return readerGestureDirection(gesture) < 0 && contentAbove

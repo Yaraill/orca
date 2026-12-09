@@ -18,7 +18,6 @@ type Harness = {
   pins: () => number
   moveTo: (distance: number) => void
   grow: (delta: number) => void
-  setHeight: (delta: number) => void
   frames: (count?: number) => void
   advance: (ms: number) => void
   pointerDown: (clientX: number) => void
@@ -142,9 +141,6 @@ function createHarness(): Harness {
       for (const callback of resizeCallbacks) {
         callback()
       }
-    },
-    setHeight: (delta: number) => {
-      scrollHeight += delta
     },
     frames: (count = 2) => {
       for (let i = 0; i < count; i++) {
@@ -315,11 +311,22 @@ it.each<{
     pins: 0
   },
   {
-    name: 'scrollbar press, scroll to 120, scroll to 30, pointerup',
+    name: 'scrollbar press, scroll to 120, scroll to 30, pointerup stays detached above 4px',
     run: (h) => {
       h.pointerDown(697)
       h.moveTo(120)
       h.moveTo(30)
+      h.pointerUp()
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'scrollbar press, scroll to 120, scroll to 3, pointerup re-arms inside 4px',
+    run: (h) => {
+      h.pointerDown(697)
+      h.moveTo(120)
+      h.moveTo(3)
       h.pointerUp()
     },
     following: true,
@@ -357,11 +364,21 @@ it.each<{
     pins: 0
   },
   {
-    name: 'wheel -40 then scroll to 40, then scroll to 10',
+    name: 'wheel -40 then scroll to 40, then scroll to 10 stays detached above 4px',
     run: (h) => {
       h.wheel(-40)
       h.moveTo(40)
       h.moveTo(10)
+    },
+    following: false,
+    pins: 0
+  },
+  {
+    name: 'wheel -40 then scroll to 40, then scroll to 3 re-arms inside 4px',
+    run: (h) => {
+      h.wheel(-40)
+      h.moveTo(40)
+      h.moveTo(3)
     },
     following: true,
     pins: 0
@@ -440,30 +457,18 @@ it.each<{
     pins: 0
   },
   {
-    name: 'bottom fold expand then collapse with scroll clamp into Jump band pins to end',
-    run: (h) => {
-      h.scroll().readerLeavesEnd()
-      h.grow(480)
-      h.setHeight(-480)
-      h.moveTo(32)
-      h.grow(0)
-    },
-    following: true,
-    pins: 1
-  },
-  {
-    name: 'bottom fold expand then collapse via ResizeObserver only (no scrollTop change) pins to end',
+    name: 'marked shrink resize-first stays detached above 4px',
     run: (h) => {
       h.scroll().readerLeavesEnd()
       h.moveTo(32)
       h.grow(480)
       h.grow(-480)
     },
-    following: true,
-    pins: 1
+    following: false,
+    pins: 0
   },
   {
-    name: 'detached inside Jump band (d = 30) plus 20px shrink stays detached',
+    name: 'detached inside 48px (d = 30) plus 20px shrink stays detached',
     run: (h) => {
       h.wheel(-30)
       h.moveTo(30)

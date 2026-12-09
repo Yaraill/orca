@@ -265,7 +265,7 @@ export async function readWorkspaceParents(
   now = Date.now()
 ): Promise<{ scopePaths: string[]; ids: Set<Identity>; tombstoneKeys: Map<string, number> }> {
   const settings = store.getSettings()
-  const scopePathSet = new Set<string>()
+  const paths = new Set<string>()
   const ids = new Set<Identity>()
   for (const repo of listWorkspaceCleanupOwnedRepos(store).values()) {
     signal?.throwIfAborted()
@@ -291,15 +291,15 @@ export async function readWorkspaceParents(
       }
       ids.add(id)
       // Scope both spellings: agents record the physical cwd, settings hold the configured one.
-      scopePathSet.add(directory)
+      paths.add(directory)
       const real = await realpath(directory).catch(() => null)
       if (real && real !== directory) {
-        scopePathSet.add(real)
+        paths.add(real)
       }
     }
   }
-  const tombstoneKeys = await collectTombstoneScope(store, now, scopePathSet, signal)
-  return { scopePaths: [...scopePathSet], ids, tombstoneKeys }
+  const tombstoneKeys = await collectTombstoneScope(store, listed.claims, ids, paths, now, signal)
+  return { scopePaths: [...paths], ids, tombstoneKeys }
 }
 
 /**
